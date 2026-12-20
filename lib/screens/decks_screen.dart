@@ -6,6 +6,7 @@ import '../providers/app_provider.dart';
 import '../theme/app_theme.dart';
 import 'deck_detail_screen.dart';
 import 'study_screen.dart';
+import 'taxonomy_screen.dart';
 
 class DecksScreen extends StatefulWidget {
   const DecksScreen({super.key});
@@ -51,15 +52,26 @@ class _DecksScreenState extends State<DecksScreen> {
                 ),
                 borderRadius: BorderRadius.circular(10),
               ),
-              child: const Icon(Icons.bolt_rounded, color: Colors.white, size: 20),
+              child: const Icon(Icons.medical_services_rounded, color: Colors.white, size: 19),
             ),
             const SizedBox(width: 10),
-            const Text('MenteViva'),
+            const Text('ARC-e USMLE'),
           ],
         ),
         actions: [
           IconButton(
-            tooltip: 'Novo baralho',
+            tooltip: 'Taxonomia USMLE (2.420 conceitos)',
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => const TaxonomyScreen(),
+                ),
+              );
+            },
+            icon: const Icon(Icons.account_tree_outlined),
+          ),
+          IconButton(
+            tooltip: 'Novo sistema / baralho',
             onPressed: () => _showDeckDialog(context),
             icon: const Icon(Icons.create_new_folder_outlined),
           ),

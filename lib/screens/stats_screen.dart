@@ -278,6 +278,31 @@ class _StatsScreenState extends State<StatsScreen> {
                   ),
                   const Divider(),
                   const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      const Text(
+                        'Retenção desejada (FSRS)',
+                        style: TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                      const Spacer(),
+                      Text(
+                        '${(provider.desiredRetention * 100).round()}%',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w700,
+                          color: AppTheme.secondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                  Slider(
+                    value: provider.desiredRetention,
+                    min: 0.75,
+                    max: 0.97,
+                    divisions: 22,
+                    onChanged: (v) => provider.setDesiredRetention(v),
+                  ),
+                  const Divider(),
+                  const SizedBox(height: 8),
                   const Text('Tema', style: TextStyle(fontWeight: FontWeight.w600)),
                   const SizedBox(height: 8),
                   SegmentedButton<ThemeMode>(

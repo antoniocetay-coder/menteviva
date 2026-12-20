@@ -10,12 +10,13 @@ import '../models/review_log.dart';
 import 'seed_data.dart';
 
 class StorageService {
-  static const _dbName = 'menteviva.db';
-  static const _dbVersion = 1;
+  static const _dbName = 'arce_usmle.db';
+  static const _dbVersion = 2;
 
-  static const _webDecksKey = 'mv_web_decks_v1';
-  static const _webCardsKey = 'mv_web_cards_v1';
-  static const _webLogsKey = 'mv_web_logs_v1';
+  static const _webDecksKey = 'arce_web_decks_v2';
+  static const _webCardsKey = 'arce_web_cards_v2';
+  static const _webLogsKey = 'arce_web_logs_v2';
+  static const _webMasteryKey = 'arce_web_mastery_v2';
 
   Database? _db;
   SharedPreferences? _prefs;
@@ -64,6 +65,9 @@ class StorageService {
             imagePath TEXT,
             audioPath TEXT,
             easeFactor REAL NOT NULL,
+            stability REAL NOT NULL DEFAULT 1.0,
+            difficulty REAL NOT NULL DEFAULT 5.0,
+            fsrsState INTEGER NOT NULL DEFAULT 0,
             intervalDays INTEGER NOT NULL,
             repetitions INTEGER NOT NULL,
             lapses INTEGER NOT NULL,
@@ -86,11 +90,29 @@ class StorageService {
           )
         ''');
 
+        await db.execute('''
+          CREATE TABLE system_mastery (
+            systemId TEXT PRIMARY KEY,
+            probability REAL NOT NULL
+          )
+        ''');
+
+        await db.execute('''
+          CREATE TABLE schema_migrations (
+            version INTEGER PRIMARY KEY,
+            appliedAt TEXT NOT NULL
+          )
+        ''');
+
         await db.execute('CREATE INDEX idx_cards_deck ON flashcards(deckId)');
         await db.execute('CREATE INDEX idx_cards_due ON flashcards(dueDate)');
         await db.execute('CREATE INDEX idx_logs_date ON review_logs(reviewedAt)');
 
-        // Seed starter decks for first-time experience
+        await db.insert('schema_migrations', {
+          'version': _dbVersion,
+          'appliedAt': DateTime.now().toIso8601String(),
+        });
+
         for (final deck in SeedData.initialDecks()) {
           await db.insert('decks', deck.toMap());
         }
@@ -98,10 +120,43 @@ class StorageService {
           await db.insert('flashcards', card.toMap());
         }
       },
+      onUpgrade: (db, oldVersion, newVersion) async {
+        // Additive migration following ARCE_USMLE convention (never recreate data)
+        if (oldVersion < 2) {
+          await _safeAddColumn(db, 'flashcards', 'stability REAL NOT NULL DEFAULT 1.0');
+          await _safeAddColumn(db, 'flashcards', 'difficulty REAL NOT NULL DEFAULT 5.0');
+          await _safeAddColumn(db, 'flashcards', 'fsrsState INTEGER NOT NULL DEFAULT 0');
+          await db.execute('''
+            CREATE TABLE IF NOT EXISTS system_mastery (
+              systemId TEXT PRIMARY KEY,
+              probability REAL NOT NULL
+            )
+          ''');
+          await db.execute('''
+            CREATE TABLE IF NOT EXISTS schema_migrations (
+              version INTEGER PRIMARY KEY,
+              appliedAt TEXT NOT NULL
+            )
+          ''');
+          await db.insert(
+            'schema_migrations',
+            {'version': 2, 'appliedAt': DateTime.now().toIso8601String()},
+            conflictAlgorithm: ConflictAlgorithm.ignore,
+          );
+        }
+      },
       onConfigure: (db) async {
         await db.execute('PRAGMA foreign_keys = ON');
       },
     );
+  }
+
+  Future<void> _safeAddColumn(Database db, String table, String columnDef) async {
+    try {
+      await db.execute('ALTER TABLE $table ADD COLUMN $columnDef');
+    } catch (_) {
+      // Column already exists
+    }
   }
 
   SharedPreferences get prefs => _prefs!;
@@ -218,17 +273,47 @@ class StorageService {
     await _db!.insert('review_logs', log.toMap());
   }
 
+  Future<Map<String, double>> loadSystemMastery() async {
+    if (kIsWeb) {
+      final raw = _prefs?.getString(_webMasteryKey);
+      if (raw == null || raw.isEmpty) return {};
+      final decoded = jsonDecode(raw) as Map<String, dynamic>;
+      return decoded.map((k, v) => MapEntry(k, (v as num).toDouble()));
+    }
+    final rows = await _db!.query('system_mastery');
+    return {
+      for (final r in rows)
+        r['systemId'] as String: (r['probability'] as num).toDouble(),
+    };
+  }
+
+  Future<void> upsertSystemMastery(String systemId, double probability) async {
+    if (kIsWeb) {
+      final map = await loadSystemMastery();
+      map[systemId] = probability;
+      await _prefs?.setString(_webMasteryKey, jsonEncode(map));
+      return;
+    }
+    await _db!.insert(
+      'system_mastery',
+      {'systemId': systemId, 'probability': probability},
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
   Future<String> exportBackupJson() async {
     final decks = await loadDecks();
     final cards = await loadCards();
     final logs = await loadReviewLogs();
+    final mastery = await loadSystemMastery();
     return const JsonEncoder.withIndent('  ').convert({
-      'app': 'MenteViva',
-      'version': 1,
+      'app': 'ARC-e USMLE',
+      'version': 2,
       'exportedAt': DateTime.now().toIso8601String(),
       'decks': decks.map((e) => e.toMap()).toList(),
       'flashcards': cards.map((e) => e.toMap()).toList(),
       'reviewLogs': logs.map((e) => e.toMap()).toList(),
+      'systemMastery': mastery,
     });
   }
 

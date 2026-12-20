@@ -24,7 +24,7 @@ class MenteVivaApp extends StatelessWidget {
     final provider = context.watch<AppProvider>();
 
     return MaterialApp(
-      title: 'MenteViva',
+      title: 'ARC-e USMLE',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.light(),
       darkTheme: AppTheme.dark(),
@@ -49,7 +49,7 @@ class _SplashScreen extends StatelessWidget {
             CircularProgressIndicator(),
             SizedBox(height: 14),
             Text(
-              'Carregando MenteViva...',
+              'Carregando ARC-e USMLE...',
               style: TextStyle(fontWeight: FontWeight.w600),
             ),
           ],

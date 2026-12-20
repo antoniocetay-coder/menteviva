@@ -11,7 +11,12 @@ class Flashcard {
   final List<String> tags;
   final String? imagePath;
   final String? audioPath;
+  // Legacy SM-2 field retained for backward compatibility
   final double easeFactor;
+  // FSRS v4.5/v5 fields (ported from ARCE_USMLE)
+  final double stability;
+  final double difficulty;
+  final int fsrsState; // 0=NEW, 1=LEARNING, 2=REVIEW, 3=RELEARNING
   final int intervalDays;
   final int repetitions;
   final int lapses;
@@ -30,6 +35,9 @@ class Flashcard {
     this.imagePath,
     this.audioPath,
     this.easeFactor = 2.5,
+    this.stability = 1.0,
+    this.difficulty = 5.0,
+    this.fsrsState = 0,
     this.intervalDays = 0,
     this.repetitions = 0,
     this.lapses = 0,
@@ -56,6 +64,9 @@ class Flashcard {
     bool clearImage = false,
     bool clearAudio = false,
     double? easeFactor,
+    double? stability,
+    double? difficulty,
+    int? fsrsState,
     int? intervalDays,
     int? repetitions,
     int? lapses,
@@ -74,6 +85,9 @@ class Flashcard {
       imagePath: clearImage ? null : (imagePath ?? this.imagePath),
       audioPath: clearAudio ? null : (audioPath ?? this.audioPath),
       easeFactor: easeFactor ?? this.easeFactor,
+      stability: stability ?? this.stability,
+      difficulty: difficulty ?? this.difficulty,
+      fsrsState: fsrsState ?? this.fsrsState,
       intervalDays: intervalDays ?? this.intervalDays,
       repetitions: repetitions ?? this.repetitions,
       lapses: lapses ?? this.lapses,
@@ -95,6 +109,9 @@ class Flashcard {
       'imagePath': imagePath,
       'audioPath': audioPath,
       'easeFactor': easeFactor,
+      'stability': stability,
+      'difficulty': difficulty,
+      'fsrsState': fsrsState,
       'intervalDays': intervalDays,
       'repetitions': repetitions,
       'lapses': lapses,
@@ -109,6 +126,7 @@ class Flashcard {
     final rawTags = (map['tags'] as String?) ?? '';
     final typeName = (map['type'] as String?) ?? 'basic';
     final statusName = (map['status'] as String?) ?? 'newCard';
+    final reps = (map['repetitions'] as int?) ?? 0;
 
     return Flashcard(
       id: map['id'] as String,
@@ -127,8 +145,11 @@ class Flashcard {
       imagePath: map['imagePath'] as String?,
       audioPath: map['audioPath'] as String?,
       easeFactor: ((map['easeFactor'] as num?) ?? 2.5).toDouble(),
+      stability: ((map['stability'] as num?) ?? 1.0).toDouble(),
+      difficulty: ((map['difficulty'] as num?) ?? 5.0).toDouble(),
+      fsrsState: (map['fsrsState'] as int?) ?? (reps > 0 ? 2 : 0),
       intervalDays: (map['intervalDays'] as int?) ?? 0,
-      repetitions: (map['repetitions'] as int?) ?? 0,
+      repetitions: reps,
       lapses: (map['lapses'] as int?) ?? 0,
       dueDate: DateTime.tryParse((map['dueDate'] as String?) ?? '') ??
           DateTime.now(),

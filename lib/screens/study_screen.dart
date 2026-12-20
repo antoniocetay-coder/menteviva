@@ -5,9 +5,18 @@ import 'package:provider/provider.dart';
 
 import '../models/flashcard.dart';
 import '../providers/app_provider.dart';
-import '../services/sm2_scheduler.dart';
+import '../services/bkt_engine.dart';
+import '../services/fsrs_scheduler.dart';
 import '../theme/app_theme.dart';
 import '../widgets/cloze_text.dart';
+
+/// Session item tracking same-session repeat count (mirrors ARCE_USMLE).
+class _SessionItem {
+  Flashcard card;
+  int sameSessionRepeats = 0;
+
+  _SessionItem(this.card);
+}
 
 class StudyScreen extends StatefulWidget {
   final String? deckId;
@@ -24,44 +33,92 @@ class StudyScreen extends StatefulWidget {
 }
 
 class _StudyScreenState extends State<StudyScreen> {
-  late List<Flashcard> _queue;
+  static const int _maxAgainRepeats = 3; // ARCE_USMLE rule
+  static const int _maxHardRepeats = 1; // ARCE_USMLE rule
+
+  late List<_SessionItem> _queue;
   int _totalInitial = 0;
   int _reviewedCount = 0;
   int _againCount = 0;
   bool _showAnswer = false;
   bool _loaded = false;
+  StudyConfidence _confidence = StudyConfidence.unsure;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (!_loaded) {
       final provider = context.read<AppProvider>();
-      if (widget.deckId == null) {
-        _queue = provider.allDueCards();
-      } else {
-        final due = provider.dueCardsForDeck(widget.deckId!);
-        _queue = due.isNotEmpty ? due : provider.cardsForDeck(widget.deckId!);
-      }
+      final source = widget.deckId == null
+          ? provider.allDueCards()
+          : (provider.dueCardsForDeck(widget.deckId!).isNotEmpty
+              ? provider.dueCardsForDeck(widget.deckId!)
+              : provider.cardsForDeck(widget.deckId!));
+      _queue = source.map((c) => _SessionItem(c)).toList();
       _totalInitial = _queue.length;
       _loaded = true;
     }
   }
 
-  Future<void> _rate(ReviewRating rating) async {
+  Future<void> _rate(FsrsGrade grade) async {
     if (_queue.isEmpty) return;
-    final current = _queue.removeAt(0);
-    final updated = await context.read<AppProvider>().reviewCard(current, rating);
+    final item = _queue.removeAt(0);
+    final updated = await context.read<AppProvider>().reviewCardFsrs(
+          item.card,
+          grade,
+          confidence: _confidence,
+        );
 
     setState(() {
       _reviewedCount++;
-      if (rating == ReviewRating.again) {
+      item.card = updated;
+
+      if (grade == FsrsGrade.again) {
         _againCount++;
-        // Re-queue card at the end of the session so the user practices it again
-        final insertAt = _queue.length >= 2 ? 2 : _queue.length;
-        _queue.insert(insertAt, updated);
+        if (item.sameSessionRepeats < _maxAgainRepeats) {
+          item.sameSessionRepeats++;
+          final insertAt = _queue.length >= 2 ? 2 : _queue.length;
+          _queue.insert(insertAt, item);
+        }
+      } else if (grade == FsrsGrade.hard) {
+        if (item.sameSessionRepeats < _maxHardRepeats) {
+          item.sameSessionRepeats++;
+          _queue.add(item);
+        }
       }
+
       _showAnswer = false;
+      _confidence = StudyConfidence.unsure;
     });
+  }
+
+  Future<void> _confirmEndSession() async {
+    if (_queue.isEmpty) {
+      Navigator.of(context).pop();
+      return;
+    }
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Encerrar sessão?'),
+        content: const Text(
+          'Os cards pendentes não serão marcados como errados e continuarão na fila.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Continuar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Encerrar'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true && mounted) {
+      Navigator.of(context).pop();
+    }
   }
 
   @override
@@ -96,7 +153,7 @@ class _StudyScreenState extends State<StudyScreen> {
                 Text(
                   _reviewedCount == 0
                       ? 'Nenhum card pendente por enquanto.'
-                      : 'Você revisou $_reviewedCount cards com $accuracy% de acerto.',
+                      : 'Você revisou $_reviewedCount cards com $accuracy% de acerto (FSRS + BKT atualizados).',
                   textAlign: TextAlign.center,
                   style: theme.textTheme.bodyMedium?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
@@ -130,7 +187,7 @@ class _StudyScreenState extends State<StudyScreen> {
                   width: double.infinity,
                   child: FilledButton(
                     onPressed: () => Navigator.of(context).pop(),
-                    child: const Text('Voltar aos baralhos'),
+                    child: const Text('Voltar aos sistemas'),
                   ),
                 ),
               ],
@@ -140,141 +197,227 @@ class _StudyScreenState extends State<StudyScreen> {
       );
     }
 
-    final card = _queue.first;
+    final currentItem = _queue.first;
+    final card = currentItem.card;
     final deck = provider.deckById(card.deckId);
+    final preview = provider.previewCard(card);
+    final telemetry = preview.telemetry;
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(widget.title),
-        actions: [
-          Center(
-            child: Padding(
-              padding: const EdgeInsets.only(right: 16),
-              child: Text(
-                '${_queue.length} restante${_queue.length == 1 ? '' : 's'}',
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ),
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _confirmEndSession();
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          leading: IconButton(
+            tooltip: 'Encerrar sessão',
+            onPressed: _confirmEndSession,
+            icon: const Icon(Icons.close_rounded),
           ),
-        ],
-        bottom: PreferredSize(
-          preferredSize: const Size.fromHeight(6),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(4),
-              child: LinearProgressIndicator(
-                value: progress,
-                minHeight: 5,
-                backgroundColor: theme.colorScheme.primary.withValues(alpha: 0.12),
+          title: Text(widget.title),
+          actions: [
+            TextButton(
+              onPressed: _confirmEndSession,
+              child: const Text('Encerrar'),
+            ),
+          ],
+          bottom: PreferredSize(
+            preferredSize: const Size.fromHeight(6),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(4),
+                child: LinearProgressIndicator(
+                  value: progress,
+                  minHeight: 5,
+                  backgroundColor: theme.colorScheme.primary.withValues(alpha: 0.12),
+                ),
               ),
             ),
           ),
         ),
-      ),
-      body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
-          child: Column(
-            children: [
-              Expanded(
-                child: GestureDetector(
-                  onTap: () {
-                    if (!_showAnswer) {
-                      setState(() => _showAnswer = true);
-                    }
-                  },
-                  child: AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 260),
-                    transitionBuilder: (child, anim) {
-                      return FadeTransition(
-                        opacity: anim,
-                        child: ScaleTransition(
-                          scale: Tween(begin: 0.96, end: 1.0).animate(anim),
-                          child: child,
-                        ),
-                      );
-                    },
-                    child: _StudyCardFace(
-                      key: ValueKey('${card.id}_$_showAnswer'),
-                      card: card,
-                      deckName: deck?.name,
-                      deckEmoji: deck?.emoji,
-                      showAnswer: _showAnswer,
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 16),
-              if (!_showAnswer)
-                SizedBox(
-                  width: double.infinity,
-                  height: 54,
-                  child: FilledButton.icon(
-                    onPressed: () => setState(() => _showAnswer = true),
-                    icon: const Icon(Icons.visibility_rounded),
-                    label: const Text('Mostrar resposta'),
-                  ),
-                )
-              else
-                Column(
+        body: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 18),
+            child: Column(
+              children: [
+                // FSRS live telemetry bar
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
                   children: [
+                    _TelemetryPill(
+                      label: 'R',
+                      value: '${(telemetry.retrievability * 100).round()}%',
+                      color: AppTheme.secondary,
+                    ),
+                    const SizedBox(width: 8),
+                    _TelemetryPill(
+                      label: 'S',
+                      value: '${telemetry.stability.toStringAsFixed(1)}d',
+                      color: AppTheme.primary,
+                    ),
+                    const SizedBox(width: 8),
+                    _TelemetryPill(
+                      label: 'D',
+                      value: '${telemetry.difficulty.toStringAsFixed(1)}/10',
+                      color: AppTheme.accentAmber,
+                    ),
+                    const Spacer(),
                     Text(
-                      'Como foi sua lembrança?',
+                      '${_queue.length} na fila',
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w600,
                         color: theme.colorScheme.onSurfaceVariant,
                       ),
                     ),
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        _RatingButton(
-                          rating: ReviewRating.again,
-                          color: AppTheme.accentCoral,
-                          intervalLabel:
-                              Sm2Scheduler.review(card, ReviewRating.again)
-                                  .previewLabel,
-                          onTap: () => _rate(ReviewRating.again),
-                        ),
-                        const SizedBox(width: 8),
-                        _RatingButton(
-                          rating: ReviewRating.hard,
-                          color: AppTheme.accentAmber,
-                          intervalLabel:
-                              Sm2Scheduler.review(card, ReviewRating.hard)
-                                  .previewLabel,
-                          onTap: () => _rate(ReviewRating.hard),
-                        ),
-                        const SizedBox(width: 8),
-                        _RatingButton(
-                          rating: ReviewRating.good,
-                          color: AppTheme.primary,
-                          intervalLabel:
-                              Sm2Scheduler.review(card, ReviewRating.good)
-                                  .previewLabel,
-                          onTap: () => _rate(ReviewRating.good),
-                        ),
-                        const SizedBox(width: 8),
-                        _RatingButton(
-                          rating: ReviewRating.easy,
-                          color: AppTheme.secondary,
-                          intervalLabel:
-                              Sm2Scheduler.review(card, ReviewRating.easy)
-                                  .previewLabel,
-                          onTap: () => _rate(ReviewRating.easy),
-                        ),
-                      ],
-                    ),
                   ],
                 ),
-            ],
+                const SizedBox(height: 10),
+                Expanded(
+                  child: GestureDetector(
+                    onTap: () {
+                      if (!_showAnswer) {
+                        setState(() => _showAnswer = true);
+                      }
+                    },
+                    child: AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 240),
+                      child: _StudyCardFace(
+                        key: ValueKey('${card.id}_${_showAnswer}_${currentItem.sameSessionRepeats}'),
+                        card: card,
+                        deckName: deck?.name,
+                        deckEmoji: deck?.emoji,
+                        showAnswer: _showAnswer,
+                        repeatBadge: currentItem.sameSessionRepeats > 0
+                            ? 'Revisão ${currentItem.sameSessionRepeats}x na sessão'
+                            : null,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                if (!_showAnswer) ...[
+                  // Optional confidence selector feeding BKT
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: StudyConfidence.values.map((c) {
+                      final selected = _confidence == c;
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                        child: ChoiceChip(
+                          label: Text(
+                            c == StudyConfidence.blindGuess
+                                ? 'Chute'
+                                : (c == StudyConfidence.unsure
+                                    ? 'Dúvida'
+                                    : 'Certeza'),
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: selected ? Colors.white : null,
+                            ),
+                          ),
+                          selected: selected,
+                          onSelected: (_) => setState(() => _confidence = c),
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                  const SizedBox(height: 10),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 54,
+                    child: FilledButton.icon(
+                      onPressed: () => setState(() => _showAnswer = true),
+                      icon: const Icon(Icons.visibility_rounded),
+                      label: const Text('Mostrar resposta'),
+                    ),
+                  ),
+                ] else
+                  Column(
+                    children: [
+                      Text(
+                        'FSRS — Como foi sua lembrança? (Confiança: ${_confidence.label})',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          _FsrsButton(
+                            grade: FsrsGrade.again,
+                            label: 'Again',
+                            sublabel: preview.ratings[FsrsGrade.again]!.intervalDisplay,
+                            color: AppTheme.accentCoral,
+                            onTap: () => _rate(FsrsGrade.again),
+                          ),
+                          const SizedBox(width: 8),
+                          _FsrsButton(
+                            grade: FsrsGrade.hard,
+                            label: 'Hard',
+                            sublabel: preview.ratings[FsrsGrade.hard]!.intervalDisplay,
+                            color: AppTheme.accentAmber,
+                            onTap: () => _rate(FsrsGrade.hard),
+                          ),
+                          const SizedBox(width: 8),
+                          _FsrsButton(
+                            grade: FsrsGrade.good,
+                            label: 'Good',
+                            sublabel: preview.ratings[FsrsGrade.good]!.intervalDisplay,
+                            color: AppTheme.primary,
+                            onTap: () => _rate(FsrsGrade.good),
+                          ),
+                          const SizedBox(width: 8),
+                          _FsrsButton(
+                            grade: FsrsGrade.easy,
+                            label: 'Easy',
+                            sublabel: preview.ratings[FsrsGrade.easy]!.intervalDisplay,
+                            color: AppTheme.secondary,
+                            onTap: () => _rate(FsrsGrade.easy),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+              ],
+            ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _TelemetryPill extends StatelessWidget {
+  final String label;
+  final String value;
+  final Color color;
+
+  const _TelemetryPill({
+    required this.label,
+    required this.value,
+    required this.color,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Text(
+        '$label: $value',
+        style: TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.w700,
+          color: color,
         ),
       ),
     );
@@ -286,6 +429,7 @@ class _StudyCardFace extends StatelessWidget {
   final String? deckName;
   final String? deckEmoji;
   final bool showAnswer;
+  final String? repeatBadge;
 
   const _StudyCardFace({
     super.key,
@@ -293,6 +437,7 @@ class _StudyCardFace extends StatelessWidget {
     this.deckName,
     this.deckEmoji,
     required this.showAnswer,
+    this.repeatBadge,
   });
 
   @override
@@ -301,13 +446,15 @@ class _StudyCardFace extends StatelessWidget {
     return Card(
       child: Container(
         width: double.infinity,
-        padding: const EdgeInsets.all(24),
+        padding: const EdgeInsets.all(22),
         child: SingleChildScrollView(
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
+              Wrap(
+                alignment: WrapAlignment.center,
+                spacing: 6,
+                runSpacing: 6,
                 children: [
                   if (deckName != null)
                     Container(
@@ -327,50 +474,39 @@ class _StudyCardFace extends StatelessWidget {
                         ),
                       ),
                     ),
-                  if (card.type == CardType.cloze) ...[
-                    const SizedBox(width: 8),
+                  if (repeatBadge != null)
                     Container(
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
+                        horizontal: 8,
                         vertical: 4,
                       ),
                       decoration: BoxDecoration(
-                        color: AppTheme.primary.withValues(alpha: 0.12),
+                        color: AppTheme.accentAmber.withValues(alpha: 0.16),
                         borderRadius: BorderRadius.circular(12),
                       ),
-                      child: const Text(
-                        'Lacuna',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: AppTheme.primary,
+                      child: Text(
+                        repeatBadge!,
+                        style: const TextStyle(
+                          fontSize: 11,
                           fontWeight: FontWeight.w700,
+                          color: AppTheme.accentAmber,
                         ),
                       ),
                     ),
-                  ],
                 ],
               ),
-              const SizedBox(height: 36),
-              if (card.imagePath != null && !kIsWeb && File(card.imagePath!).existsSync())
+              const SizedBox(height: 28),
+              if (card.imagePath != null &&
+                  !kIsWeb &&
+                  File(card.imagePath!).existsSync())
                 Padding(
-                  padding: const EdgeInsets.only(bottom: 18),
+                  padding: const EdgeInsets.only(bottom: 16),
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(14),
                     child: Image.file(
                       File(card.imagePath!),
-                      height: 170,
+                      height: 165,
                       fit: BoxFit.cover,
-                    ),
-                  ),
-                ),
-              if (card.audioPath != null)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 14),
-                  child: Chip(
-                    avatar: const Icon(Icons.audiotrack_rounded, size: 16),
-                    label: Text(
-                      'Áudio anexado',
-                      style: const TextStyle(fontSize: 12),
                     ),
                   ),
                 ),
@@ -378,7 +514,7 @@ class _StudyCardFace extends StatelessWidget {
                 ClozeText(
                   text: card.front,
                   reveal: showAnswer,
-                  style: theme.textTheme.headlineSmall?.copyWith(
+                  style: theme.textTheme.titleLarge?.copyWith(
                     fontWeight: FontWeight.w600,
                     height: 1.45,
                   ),
@@ -387,18 +523,18 @@ class _StudyCardFace extends StatelessWidget {
                 Text(
                   card.front,
                   textAlign: TextAlign.center,
-                  style: theme.textTheme.headlineSmall?.copyWith(
+                  style: theme.textTheme.titleLarge?.copyWith(
                     fontWeight: FontWeight.w700,
-                    height: 1.4,
+                    height: 1.42,
                   ),
                 ),
               if (showAnswer && card.back.trim().isNotEmpty) ...[
-                const SizedBox(height: 24),
+                const SizedBox(height: 22),
                 Divider(color: theme.dividerColor.withValues(alpha: 0.5)),
-                const SizedBox(height: 20),
+                const SizedBox(height: 18),
                 Text(
-                  card.type == CardType.cloze ? 'NOTA / DICA' : 'RESPOSTA',
-                  style: TextStyle(
+                  card.type == CardType.cloze ? 'PEARL / EXPLICAÇÃO' : 'RESPOSTA',
+                  style: const TextStyle(
                     fontSize: 11,
                     letterSpacing: 1.1,
                     fontWeight: FontWeight.w700,
@@ -416,9 +552,9 @@ class _StudyCardFace extends StatelessWidget {
                 ),
               ],
               if (!showAnswer) ...[
-                const SizedBox(height: 36),
+                const SizedBox(height: 30),
                 Text(
-                  'Toque no card para ver a resposta',
+                  'Toque no card para revelar',
                   style: TextStyle(
                     fontSize: 12,
                     color: theme.colorScheme.onSurfaceVariant,
@@ -433,16 +569,18 @@ class _StudyCardFace extends StatelessWidget {
   }
 }
 
-class _RatingButton extends StatelessWidget {
-  final ReviewRating rating;
+class _FsrsButton extends StatelessWidget {
+  final FsrsGrade grade;
+  final String label;
+  final String sublabel;
   final Color color;
-  final String intervalLabel;
   final VoidCallback onTap;
 
-  const _RatingButton({
-    required this.rating,
+  const _FsrsButton({
+    required this.grade,
+    required this.label,
+    required this.sublabel,
     required this.color,
-    required this.intervalLabel,
     required this.onTap,
   });
 
@@ -460,7 +598,7 @@ class _RatingButton extends StatelessWidget {
             child: Column(
               children: [
                 Text(
-                  rating.label,
+                  label,
                   style: TextStyle(
                     color: color,
                     fontSize: 13,
@@ -469,9 +607,9 @@ class _RatingButton extends StatelessWidget {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  intervalLabel,
+                  sublabel,
                   style: TextStyle(
-                    color: color.withValues(alpha: 0.85),
+                    color: color.withValues(alpha: 0.88),
                     fontSize: 11,
                     fontWeight: FontWeight.w600,
                   ),

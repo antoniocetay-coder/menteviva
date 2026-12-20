@@ -5,8 +5,10 @@ import '../models/deck.dart';
 import '../models/flashcard.dart';
 import '../models/review_log.dart';
 import '../services/ai_card_generator.dart';
-import '../services/sm2_scheduler.dart';
+import '../services/bkt_engine.dart';
+import '../services/fsrs_scheduler.dart';
 import '../services/storage_service.dart';
+import '../services/usmle_taxonomy_service.dart';
 
 class DeckStats {
   final int total;
@@ -29,19 +31,23 @@ class DeckStats {
 }
 
 class AppProvider extends ChangeNotifier {
-  static const _prefDailyGoal = 'mv_daily_goal';
-  static const _prefThemeMode = 'mv_theme_mode';
-  static const _prefGeminiKey = 'mv_gemini_key';
+  static const _prefDailyGoal = 'arce_daily_goal';
+  static const _prefThemeMode = 'arce_theme_mode';
+  static const _prefGeminiKey = 'arce_gemini_key';
+  static const _prefDesiredRetention = 'arce_desired_retention';
 
   final StorageService _storage;
+  final UsmleTaxonomyService taxonomy = UsmleTaxonomyService();
   final _uuid = const Uuid();
 
   List<Deck> _decks = [];
   List<Flashcard> _cards = [];
   List<ReviewLog> _logs = [];
+  Map<String, double> _systemMastery = {};
   bool _initialized = false;
 
-  int _dailyGoal = 20;
+  int _dailyGoal = 25;
+  double _desiredRetention = 0.90;
   ThemeMode _themeMode = ThemeMode.system;
   String _geminiApiKey = '';
 
@@ -51,18 +57,24 @@ class AppProvider extends ChangeNotifier {
   List<Deck> get decks => List.unmodifiable(_decks);
   List<Flashcard> get cards => List.unmodifiable(_cards);
   List<ReviewLog> get logs => List.unmodifiable(_logs);
+  Map<String, double> get systemMastery => Map.unmodifiable(_systemMastery);
   int get dailyGoal => _dailyGoal;
+  double get desiredRetention => _desiredRetention;
   ThemeMode get themeMode => _themeMode;
   String get geminiApiKey => _geminiApiKey;
 
   Future<void> init() async {
     await _storage.init();
+    await taxonomy.load();
+
     _decks = await _storage.loadDecks();
     _cards = await _storage.loadCards();
     _logs = await _storage.loadReviewLogs();
+    _systemMastery = await _storage.loadSystemMastery();
 
     final prefs = _storage.prefs;
-    _dailyGoal = prefs.getInt(_prefDailyGoal) ?? 20;
+    _dailyGoal = prefs.getInt(_prefDailyGoal) ?? 25;
+    _desiredRetention = (prefs.getDouble(_prefDesiredRetention) ?? 0.90).clamp(0.75, 0.97);
     _geminiApiKey = prefs.getString(_prefGeminiKey) ?? '';
     final themeStr = prefs.getString(_prefThemeMode) ?? 'system';
     _themeMode = ThemeMode.values.firstWhere(
@@ -72,6 +84,16 @@ class AppProvider extends ChangeNotifier {
 
     _initialized = true;
     notifyListeners();
+  }
+
+  double masteryForSystem(String deckId) {
+    return _systemMastery[deckId] ?? 0.20;
+  }
+
+  double get averageMastery {
+    if (_decks.isEmpty) return 0;
+    final sum = _decks.fold<double>(0, (acc, d) => acc + masteryForSystem(d.id));
+    return sum / _decks.length;
   }
 
   List<String> get allTags {
@@ -92,9 +114,7 @@ class AppProvider extends ChangeNotifier {
 
   List<Flashcard> dueCardsForDeck(String deckId) {
     final now = DateTime.now();
-    return _cards
-        .where((c) => c.deckId == deckId && c.isDue(now))
-        .toList()
+    return _cards.where((c) => c.deckId == deckId && c.isDue(now)).toList()
       ..sort((a, b) => a.dueDate.compareTo(b.dueDate));
   }
 
@@ -105,9 +125,7 @@ class AppProvider extends ChangeNotifier {
   }
 
   DeckStats statsForDeck(String deckId) {
-    final deckCards = cardsForDeck(deckId);
-    final now = DateTime.now();
-    return _computeStats(deckCards, now);
+    return _computeStats(cardsForDeck(deckId), DateTime.now());
   }
 
   DeckStats globalStats() {
@@ -178,7 +196,6 @@ class AppProvider extends ChangeNotifier {
     return streak;
   }
 
-  /// Returns counts for the last 7 days (oldest first, today last).
   List<MapEntry<DateTime, int>> get last7DaysActivity {
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
@@ -204,6 +221,33 @@ class AppProvider extends ChangeNotifier {
     } catch (_) {
       return null;
     }
+  }
+
+  FsrsPreview previewCard(Flashcard card, {DateTime? now}) {
+    return FsrsScheduler.preview(
+      cardId: card.id,
+      stability: card.stability,
+      difficulty: card.difficulty,
+      state: FsrsState.fromCode(card.fsrsState),
+      repetitions: card.repetitions,
+      lapses: card.lapses,
+      lastReviewedAt: card.lastReviewedAt,
+      desiredRetention: _desiredRetention,
+      now: now,
+    );
+  }
+
+  Future<Deck> ensureDeckForSystem(UsmleSystemInfo info) async {
+    final existing = deckById(info.key);
+    if (existing != null) return existing;
+    return saveDeck(
+      existingId: info.key,
+      name: info.displayName,
+      description: '${info.totalConcepts} conceitos na taxonomia USMLE.',
+      emoji: info.emoji,
+      colorValue: info.colorValue,
+      tags: ['usmle', info.key.toLowerCase()],
+    );
   }
 
   Future<Deck> saveDeck({
@@ -241,6 +285,7 @@ class AppProvider extends ChangeNotifier {
     _decks.removeWhere((d) => d.id == deckId);
     _cards.removeWhere((c) => c.deckId == deckId);
     _logs.removeWhere((l) => l.deckId == deckId);
+    _systemMastery.remove(deckId);
     notifyListeners();
   }
 
@@ -328,20 +373,65 @@ class AppProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<Flashcard> reviewCard(Flashcard card, ReviewRating rating) async {
+  /// Applies FSRS v4.5/v5 scheduling + BKT mastery update (from ARCE_USMLE).
+  Future<Flashcard> reviewCardFsrs(
+    Flashcard card,
+    FsrsGrade grade, {
+    StudyConfidence confidence = StudyConfidence.unsure,
+  }) async {
     final now = DateTime.now();
-    final updated = Sm2Scheduler.applyReview(card, rating, now: now);
+    final preview = previewCard(card, now: now);
+    final chosen = preview.ratings[grade]!;
+
+    final intervalInt = chosen.intervalDays < 1.0
+        ? 0
+        : chosen.intervalDays.round();
+    final newStatus = switch (chosen.newState) {
+      FsrsState.newCard => CardStatus.newCard,
+      FsrsState.learning => CardStatus.learning,
+      FsrsState.relearning => CardStatus.learning,
+      FsrsState.review =>
+        chosen.newStability >= 21.0 ? CardStatus.mastered : CardStatus.review,
+    };
+
+    final updated = card.copyWith(
+      stability: chosen.newStability,
+      difficulty: chosen.newDifficulty,
+      fsrsState: chosen.newState.code,
+      intervalDays: intervalInt,
+      repetitions: card.repetitions + 1,
+      lapses: card.lapses + (grade == FsrsGrade.again ? 1 : 0),
+      dueDate: chosen.dueDate,
+      status: newStatus,
+      lastReviewedAt: now,
+    );
+
     await _storage.upsertCard(updated);
 
     final log = ReviewLog(
       id: _uuid.v4(),
       cardId: card.id,
       deckId: card.deckId,
-      rating: rating.value,
-      intervalAfterDays: updated.intervalDays,
+      rating: grade.value,
+      intervalAfterDays: intervalInt,
       reviewedAt: now,
     );
     await _storage.insertReviewLog(log);
+
+    // Update BKT mastery for the card's USMLE system
+    final currentProb = masteryForSystem(card.deckId);
+    final isCorrect = grade == FsrsGrade.good || grade == FsrsGrade.easy;
+    final bktDiff = grade == FsrsGrade.easy
+        ? 'Difícil'
+        : (grade == FsrsGrade.hard ? 'Fácil' : 'Médio');
+    final nextProb = BktEngine.updateBkt(
+      probability: currentProb,
+      isCorrect: isCorrect,
+      confidence: confidence,
+      difficulty: bktDiff,
+    );
+    _systemMastery[card.deckId] = nextProb;
+    await _storage.upsertSystemMastery(card.deckId, nextProb);
 
     final idx = _cards.indexWhere((c) => c.id == card.id);
     if (idx >= 0) {
@@ -355,6 +445,12 @@ class AppProvider extends ChangeNotifier {
   Future<void> setDailyGoal(int goal) async {
     _dailyGoal = goal.clamp(5, 200);
     await _storage.prefs.setInt(_prefDailyGoal, _dailyGoal);
+    notifyListeners();
+  }
+
+  Future<void> setDesiredRetention(double value) async {
+    _desiredRetention = value.clamp(0.75, 0.97);
+    await _storage.prefs.setDouble(_prefDesiredRetention, _desiredRetention);
     notifyListeners();
   }
 
