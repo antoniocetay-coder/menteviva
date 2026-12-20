@@ -9,6 +9,7 @@ class UsmleQuestion {
   final List<String> options; // 4 or 5 options
   final int correctIndex;
   final String explanation;
+  final Map<int, String> optionExplanations;
   final ItemDifficulty difficulty;
   final bool isIsomorphic;
   final DateTime createdAt;
@@ -21,6 +22,7 @@ class UsmleQuestion {
     required this.options,
     required this.correctIndex,
     required this.explanation,
+    this.optionExplanations = const {},
     this.difficulty = ItemDifficulty.medium,
     this.isIsomorphic = false,
     required this.createdAt,

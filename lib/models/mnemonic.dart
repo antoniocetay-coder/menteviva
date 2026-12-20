@@ -2,6 +2,7 @@ class MnemonicEntry {
   final String id;
   final String systemId;
   final String title;
+  final String mechanism;
   final String content;
   final String concept;
   final List<String> tags;
@@ -10,6 +11,7 @@ class MnemonicEntry {
     required this.id,
     required this.systemId,
     required this.title,
+    this.mechanism = '',
     required this.content,
     required this.concept,
     this.tags = const [],
@@ -20,7 +22,7 @@ class MnemonicEntry {
       'id': id,
       'systemId': systemId,
       'title': title,
-      'content': content,
+      'content': mechanism.isNotEmpty ? 'MECH::$mechanism\n$content' : content,
       'concept': concept,
       'tags': tags.join(','),
     };
@@ -28,11 +30,21 @@ class MnemonicEntry {
 
   factory MnemonicEntry.fromMap(Map<String, dynamic> map) {
     final rawTags = (map['tags'] as String?) ?? '';
+    var rawContent = (map['content'] as String?) ?? '';
+    var mechanism = '';
+    if (rawContent.startsWith('MECH::')) {
+      final splitIdx = rawContent.indexOf('\n');
+      if (splitIdx > 6) {
+        mechanism = rawContent.substring(6, splitIdx).trim();
+        rawContent = rawContent.substring(splitIdx + 1).trim();
+      }
+    }
     return MnemonicEntry(
       id: map['id'] as String,
       systemId: map['systemId'] as String,
       title: map['title'] as String,
-      content: map['content'] as String,
+      mechanism: mechanism,
+      content: rawContent,
       concept: (map['concept'] as String?) ?? '',
       tags: rawTags
           .split(',')

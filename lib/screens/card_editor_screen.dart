@@ -263,6 +263,27 @@ class _CardEditorScreenState extends State<CardEditorScreen> {
                   : 'Ex: O que significa "resiliência"?',
             ),
           ),
+          if (_frontCtrl.text.trim().isNotEmpty &&
+              _frontCtrl.text.trim().split(RegExp(r'\s+')).length > 20) ...[
+            const SizedBox(height: 6),
+            const Row(
+              children: [
+                Icon(Icons.lightbulb_outline_rounded,
+                    size: 15, color: AppTheme.accentAmber),
+                SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    'Dica Active Recall: frente com mais de 20 palavras — tente quebrar em 1 fato atômico.',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: AppTheme.accentAmber,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
 
           // Live preview for Cloze
           if (_type == CardType.cloze && ClozeParser.hasCloze(_frontCtrl.text)) ...[

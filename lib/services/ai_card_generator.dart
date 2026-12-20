@@ -291,9 +291,9 @@ class AiCardGenerator {
     final systemRules = '''
 You are an expert USMLE Step 1 / Step 2 CK tutor.
 Follow SuperMemo Minimum Information Principle (3-second recall rule):
-- One atomic fact per card.
-- Front: concise (ideally <= 18 words), clinically sharp.
-- Back: direct answer (1-10 words) + 1-line high-yield pearl.
+- Strictly ONE atomic fact per card. NEVER write multi-part questions ("X and Y").
+- Front: concise (<= 15 words), no accidental clues giving away the answer.
+- Back: short primary answer (1-5 words) + 1 brief high-yield pearl line.
 - $clozeRule
 - Return ONLY a valid JSON array: [{"type":"basic"|"cloze","front":"...","back":"...","tags":["tag1"]}].
 ''';

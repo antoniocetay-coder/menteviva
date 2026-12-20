@@ -21,10 +21,14 @@ class _PracticeScreenState extends State<PracticeScreen> {
   int _qIdx = 0;
   int? _selectedOption;
   bool _qSubmitted = false;
+  bool _onlyErrors = false;
   StudyConfidence _confidence = StudyConfidence.unsure;
 
   int _drillIdx = 0;
   String? _selectedConcept;
+
+  // Tracks which mnemonics are revealed for Active Recall
+  final Set<String> _revealedMnemonics = {};
 
   @override
   Widget build(BuildContext context) {
@@ -81,184 +85,284 @@ class _PracticeScreenState extends State<PracticeScreen> {
   }
 
   Widget _buildQuestions(AppProvider provider) {
-    final list = provider.questions;
-    if (list.isEmpty) {
-      return const Center(child: Text('Nenhuma questão cadastrada.'));
-    }
-    final q = list[_qIdx % list.length];
+    final errorCount = provider.errorQuestions.length;
+    final list = _onlyErrors ? provider.errorQuestions : provider.questions;
     final theme = Theme.of(context);
     final letters = ['A', 'B', 'C', 'D', 'E'];
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 36),
       children: [
+        // Error Log toggle chips
         Row(
           children: [
-            Chip(label: Text('${q.systemId} • ${q.concept}')),
-            const Spacer(),
-            Text(
-              '${(_qIdx % list.length) + 1}/${list.length}',
-              style: const TextStyle(fontWeight: FontWeight.w700),
+            ChoiceChip(
+              label: Text(
+                'Todas (${provider.questions.length})',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: !_onlyErrors ? Colors.white : null,
+                ),
+              ),
+              selected: !_onlyErrors,
+              onSelected: (_) => setState(() {
+                _onlyErrors = false;
+                _qIdx = 0;
+                _selectedOption = null;
+                _qSubmitted = false;
+              }),
+            ),
+            const SizedBox(width: 8),
+            ChoiceChip(
+              label: Text(
+                'Caderno de Erros ($errorCount)',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: _onlyErrors ? Colors.white : null,
+                ),
+              ),
+              selected: _onlyErrors,
+              selectedColor: AppTheme.accentCoral,
+              onSelected: (_) => setState(() {
+                _onlyErrors = true;
+                _qIdx = 0;
+                _selectedOption = null;
+                _qSubmitted = false;
+              }),
             ),
           ],
         ),
-        const SizedBox(height: 8),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(18),
-            child: Text(
-              q.vignette,
-              style: theme.textTheme.bodyLarge?.copyWith(height: 1.5),
-            ),
-          ),
-        ),
-        const SizedBox(height: 12),
-        ...q.options.asMap().entries.map((entry) {
-          final i = entry.key;
-          final text = entry.value;
-          final isSelected = _selectedOption == i;
-          final isCorrect = i == q.correctIndex;
-
-          Color? borderColor;
-          Color? bgColor;
-          if (_qSubmitted) {
-            if (isCorrect) {
-              borderColor = AppTheme.secondary;
-              bgColor = AppTheme.secondary.withValues(alpha: 0.12);
-            } else if (isSelected && !isCorrect) {
-              borderColor = AppTheme.accentCoral;
-              bgColor = AppTheme.accentCoral.withValues(alpha: 0.12);
-            }
-          } else if (isSelected) {
-            borderColor = AppTheme.primary;
-            bgColor = AppTheme.primary.withValues(alpha: 0.1);
-          }
-
-          return Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: InkWell(
-              borderRadius: BorderRadius.circular(14),
-              onTap: _qSubmitted
-                  ? null
-                  : () => setState(() => _selectedOption = i),
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
-                decoration: BoxDecoration(
-                  color: bgColor ?? theme.cardTheme.color,
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(
-                    color: borderColor ?? theme.dividerColor.withValues(alpha: 0.4),
-                    width: (isSelected || (_qSubmitted && isCorrect)) ? 1.8 : 1,
+        const SizedBox(height: 10),
+        if (list.isEmpty)
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(28),
+              child: Column(
+                children: [
+                  const Text('✅', style: TextStyle(fontSize: 36)),
+                  const SizedBox(height: 8),
+                  Text(
+                    _onlyErrors
+                        ? 'Nenhum erro pendente no Caderno de Erros!'
+                        : 'Nenhuma questão cadastrada.',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(fontWeight: FontWeight.w700),
                   ),
-                ),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                ],
+              ),
+            ),
+          )
+        else ...[
+          (() {
+            final q = list[_qIdx % list.length];
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
                   children: [
-                    CircleAvatar(
-                      radius: 12,
-                      backgroundColor: borderColor?.withValues(alpha: 0.2) ??
-                          theme.colorScheme.surfaceContainerHighest,
-                      child: Text(
-                        letters[i % letters.length],
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                          color: borderColor ?? theme.colorScheme.onSurface,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(text, style: const TextStyle(fontSize: 14)),
+                    Chip(label: Text('${q.systemId} • ${q.concept}')),
+                    const Spacer(),
+                    Text(
+                      '${(_qIdx % list.length) + 1}/${list.length}',
+                      style: const TextStyle(fontWeight: FontWeight.w700),
                     ),
                   ],
                 ),
-              ),
-            ),
-          );
-        }),
-        const SizedBox(height: 8),
-        if (!_qSubmitted) ...[
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: StudyConfidence.values.map((c) {
-              final active = _confidence == c;
-              return Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4),
-                child: ChoiceChip(
-                  label: Text(
-                    c == StudyConfidence.blindGuess
-                        ? 'Chute'
-                        : (c == StudyConfidence.unsure ? 'Dúvida' : 'Certeza'),
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      color: active ? Colors.white : null,
+                const SizedBox(height: 8),
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(18),
+                    child: Text(
+                      q.vignette,
+                      style: theme.textTheme.bodyLarge?.copyWith(height: 1.5),
                     ),
                   ),
-                  selected: active,
-                  onSelected: (_) => setState(() => _confidence = c),
                 ),
-              );
-            }).toList(),
-          ),
-          const SizedBox(height: 10),
-          SizedBox(
-            width: double.infinity,
-            height: 50,
-            child: FilledButton(
-              onPressed: _selectedOption == null
-                  ? null
-                  : () => _submitQuestion(provider, q),
-              child: const Text('Confirmar resposta'),
-            ),
-          ),
-        ] else ...[
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: (_selectedOption == q.correctIndex
-                      ? AppTheme.secondary
-                      : AppTheme.accentCoral)
-                  .withValues(alpha: 0.1),
-              borderRadius: BorderRadius.circular(16),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  _selectedOption == q.correctIndex
-                      ? 'Correto! (BKT atualizado)'
-                      : 'Incorreto — revise o pivô clínico',
-                  style: TextStyle(
-                    fontWeight: FontWeight.w800,
-                    color: _selectedOption == q.correctIndex
-                        ? AppTheme.secondary
-                        : AppTheme.accentCoral,
+                const SizedBox(height: 12),
+                ...q.options.asMap().entries.map((entry) {
+                  final i = entry.key;
+                  final text = entry.value;
+                  final isSelected = _selectedOption == i;
+                  final isCorrect = i == q.correctIndex;
+                  final optNote = q.optionExplanations[i];
+
+                  Color? borderColor;
+                  Color? bgColor;
+                  if (_qSubmitted) {
+                    if (isCorrect) {
+                      borderColor = AppTheme.secondary;
+                      bgColor = AppTheme.secondary.withValues(alpha: 0.12);
+                    } else if (isSelected && !isCorrect) {
+                      borderColor = AppTheme.accentCoral;
+                      bgColor = AppTheme.accentCoral.withValues(alpha: 0.12);
+                    }
+                  } else if (isSelected) {
+                    borderColor = AppTheme.primary;
+                    bgColor = AppTheme.primary.withValues(alpha: 0.1);
+                  }
+
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(14),
+                      onTap: _qSubmitted
+                          ? null
+                          : () => setState(() => _selectedOption = i),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 12,
+                        ),
+                        decoration: BoxDecoration(
+                          color: bgColor ?? theme.cardTheme.color,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: borderColor ??
+                                theme.dividerColor.withValues(alpha: 0.4),
+                            width: (isSelected || (_qSubmitted && isCorrect))
+                                ? 1.8
+                                : 1,
+                          ),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                CircleAvatar(
+                                  radius: 12,
+                                  backgroundColor:
+                                      borderColor?.withValues(alpha: 0.2) ??
+                                          theme.colorScheme
+                                              .surfaceContainerHighest,
+                                  child: Text(
+                                    letters[i % letters.length],
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w700,
+                                      color: borderColor ??
+                                          theme.colorScheme.onSurface,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Text(
+                                    text,
+                                    style: const TextStyle(fontSize: 14),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            if (_qSubmitted && !isCorrect && optNote != null) ...[
+                              const SizedBox(height: 6),
+                              Padding(
+                                padding: const EdgeInsets.only(left: 34),
+                                child: Text(
+                                  'Por que está errada: $optNote',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: theme.colorScheme.onSurfaceVariant,
+                                    height: 1.35,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                  );
+                }),
+                const SizedBox(height: 8),
+                if (!_qSubmitted) ...[
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: StudyConfidence.values.map((c) {
+                      final active = _confidence == c;
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                        child: ChoiceChip(
+                          label: Text(
+                            c == StudyConfidence.blindGuess
+                                ? 'Chute'
+                                : (c == StudyConfidence.unsure
+                                    ? 'Dúvida'
+                                    : 'Certeza'),
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: active ? Colors.white : null,
+                            ),
+                          ),
+                          selected: active,
+                          onSelected: (_) => setState(() => _confidence = c),
+                        ),
+                      );
+                    }).toList(),
                   ),
-                ),
-                const SizedBox(height: 6),
-                Text(q.explanation, style: const TextStyle(height: 1.45)),
+                  const SizedBox(height: 10),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 50,
+                    child: FilledButton(
+                      onPressed: _selectedOption == null
+                          ? null
+                          : () => _submitQuestion(provider, q),
+                      child: const Text('Confirmar resposta'),
+                    ),
+                  ),
+                ] else ...[
+                  Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: (_selectedOption == q.correctIndex
+                              ? AppTheme.secondary
+                              : AppTheme.accentCoral)
+                          .withValues(alpha: 0.1),
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          _selectedOption == q.correctIndex
+                              ? 'Correto! (BKT atualizado)'
+                              : 'Incorreto — salvo no Caderno de Erros',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w800,
+                            color: _selectedOption == q.correctIndex
+                                ? AppTheme.secondary
+                                : AppTheme.accentCoral,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(q.explanation, style: const TextStyle(height: 1.45)),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 50,
+                    child: FilledButton.icon(
+                      onPressed: () {
+                        setState(() {
+                          _qIdx = (_qIdx + 1) % list.length;
+                          _selectedOption = null;
+                          _qSubmitted = false;
+                          _confidence = StudyConfidence.unsure;
+                        });
+                      },
+                      icon: const Icon(Icons.arrow_forward_rounded),
+                      label: const Text('Próxima questão'),
+                    ),
+                  ),
+                ],
               ],
-            ),
-          ),
-          const SizedBox(height: 12),
-          SizedBox(
-            width: double.infinity,
-            height: 50,
-            child: FilledButton.icon(
-              onPressed: () {
-                setState(() {
-                  _qIdx = (_qIdx + 1) % list.length;
-                  _selectedOption = null;
-                  _qSubmitted = false;
-                  _confidence = StudyConfidence.unsure;
-                });
-              },
-              icon: const Icon(Icons.arrow_forward_rounded),
-              label: const Text('Próxima questão'),
-            ),
-          ),
+            );
+          })(),
         ],
       ],
     );
@@ -273,6 +377,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
       isCorrect: isCorrect,
       confidence: _confidence,
       difficulty: q.difficulty,
+      isQuestion: true,
     );
   }
 
@@ -418,39 +523,83 @@ class _PracticeScreenState extends State<PracticeScreen> {
       itemCount: list.length,
       itemBuilder: (context, idx) {
         final m = list[idx];
+        final revealed = _revealedMnemonics.contains(m.id);
+
         return Padding(
           padding: const EdgeInsets.only(bottom: 10),
           child: Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          m.title,
-                          style: const TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w800,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(20),
+              onTap: () {
+                setState(() {
+                  if (revealed) {
+                    _revealedMnemonics.remove(m.id);
+                  } else {
+                    _revealedMnemonics.add(m.id);
+                  }
+                });
+              },
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            m.title,
+                            style: const TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w800,
+                            ),
                           ),
                         ),
-                      ),
-                      Chip(
-                        label: Text(
-                          m.systemId,
-                          style: const TextStyle(fontSize: 11),
+                        Chip(
+                          label: Text(
+                            m.systemId,
+                            style: const TextStyle(fontSize: 11),
+                          ),
                         ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    if (!revealed)
+                      Text(
+                        'Active Recall — tente lembrar o mecanismo e a sigla, depois toque para revelar.',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                          fontStyle: FontStyle.italic,
+                        ),
+                      )
+                    else ...[
+                      if (m.mechanism.isNotEmpty) ...[
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: AppTheme.primary.withValues(alpha: 0.08),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Text(
+                            'Mecanismo: ${m.mechanism}',
+                            style: const TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              height: 1.4,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                      ],
+                      Text(
+                        m.content,
+                        style: const TextStyle(fontSize: 14, height: 1.5),
                       ),
                     ],
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    m.content,
-                    style: const TextStyle(fontSize: 14, height: 1.5),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),
@@ -461,9 +610,10 @@ class _PracticeScreenState extends State<PracticeScreen> {
 
   Future<void> _showAddMnemonicDialog(BuildContext context) async {
     final titleCtrl = TextEditingController();
+    final mechCtrl = TextEditingController();
     final contentCtrl = TextEditingController();
     final conceptCtrl = TextEditingController();
-    var systemId = 'Cardiovascular';
+    const systemId = 'Cardiovascular';
 
     await showModalBottomSheet<void>(
       context: context,
@@ -482,7 +632,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'Novo mnemônico',
+                'Novo mnemônico ativo',
                 style: Theme.of(ctx).textTheme.titleLarge?.copyWith(
                       fontWeight: FontWeight.w700,
                     ),
@@ -494,6 +644,15 @@ class _PracticeScreenState extends State<PracticeScreen> {
               ),
               const SizedBox(height: 10),
               TextField(
+                controller: mechCtrl,
+                minLines: 2,
+                maxLines: 3,
+                decoration: const InputDecoration(
+                  labelText: 'Mecanismo fisiopatológico (âncora causal)',
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
                 controller: conceptCtrl,
                 decoration: const InputDecoration(labelText: 'Conceito (opcional)'),
               ),
@@ -502,7 +661,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
                 controller: contentCtrl,
                 minLines: 3,
                 maxLines: 6,
-                decoration: const InputDecoration(labelText: 'Conteúdo'),
+                decoration: const InputDecoration(labelText: 'Sigla expandida'),
               ),
               const SizedBox(height: 16),
               SizedBox(
@@ -516,6 +675,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
                     await context.read<AppProvider>().addMnemonic(
                           systemId: systemId,
                           title: titleCtrl.text,
+                          mechanism: mechCtrl.text,
                           content: contentCtrl.text,
                           concept: conceptCtrl.text,
                         );
@@ -574,7 +734,9 @@ class _DrillChoiceButton extends StatelessWidget {
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(16),
               border: Border.all(
-                color: color.withValues(alpha: selected || (revealed && correct) ? 0.9 : 0.3),
+                color: color.withValues(
+                  alpha: selected || (revealed && correct) ? 0.9 : 0.3,
+                ),
                 width: selected || (revealed && correct) ? 2 : 1,
               ),
             ),

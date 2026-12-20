@@ -76,39 +76,61 @@ class _TaxonomyScreenState extends State<TaxonomyScreen> {
             ),
           ),
 
-          // Priority concepts from Ontology Diffusion Engine
+          // Focused Single Next Step (reduces choice paralysis)
           if (priority.isNotEmpty) ...[
             const SizedBox(height: 14),
-            Text(
-              'Foco recomendado (Difusão de Pré-requisitos)',
-              style: theme.textTheme.titleSmall?.copyWith(
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            const SizedBox(height: 8),
-            SizedBox(
-              height: 36,
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                children: priority.map((item) {
-                  final heatPct = (item.heat * 100).round();
-                  final color = item.heat >= 0.7
-                      ? AppTheme.accentCoral
-                      : AppTheme.accentAmber;
-                  return Padding(
-                    padding: const EdgeInsets.only(right: 8),
-                    child: ActionChip(
-                      avatar: Icon(Icons.local_fire_department_rounded,
-                          size: 14, color: color),
-                      label: Text(
-                        '${item.concept} ($heatPct%)',
-                        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+            Card(
+              color: AppTheme.accentAmber.withValues(alpha: 0.08),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(20),
+                onTap: () => _showConceptSheet(
+                  context,
+                  priority.first.concept,
+                  priority.first.prerequisites,
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.flag_rounded,
+                        color: AppTheme.accentAmber,
+                        size: 26,
                       ),
-                      onPressed: () =>
-                          _showConceptSheet(context, item.concept, item.prerequisites),
-                    ),
-                  );
-                }).toList(),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'PRÓXIMO PASSO ÚNICO',
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: 1,
+                                color: AppTheme.accentAmber,
+                              ),
+                            ),
+                            Text(
+                              priority.first.concept,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w800,
+                                fontSize: 15,
+                              ),
+                            ),
+                            Text(
+                              priority.first.prerequisites.isNotEmpty
+                                  ? 'Revise antes: ${priority.first.prerequisites.take(2).join(', ')} (sustentam o mecanismo).'
+                                  : 'Conceito-chave de alta prioridade pelo BKT.',
+                              style: theme.textTheme.bodySmall,
+                            ),
+                          ],
+                        ),
+                      ),
+                      const Icon(Icons.chevron_right_rounded),
+                    ],
+                  ),
+                ),
               ),
             ),
           ],

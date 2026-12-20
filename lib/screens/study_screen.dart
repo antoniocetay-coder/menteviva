@@ -36,7 +36,6 @@ class StudyScreen extends StatefulWidget {
 }
 
 class _StudyScreenState extends State<StudyScreen> {
-  static const int _maxAgainRepeats = 3; // ARCE_USMLE rule
   static const int _maxHardRepeats = 1; // ARCE_USMLE rule
 
   final AudioPlayer _audioPlayer = AudioPlayer();
@@ -46,10 +45,14 @@ class _StudyScreenState extends State<StudyScreen> {
   int _totalInitial = 0;
   int _reviewedCount = 0;
   int _againCount = 0;
+  int _consecutiveAgain = 0;
+  int _certainCorrect = 0;
+  int _certainWrong = 0; // Illusion of competence tracker
   bool _showAnswer = false;
   bool _occluded = true;
   bool _isPlayingAudio = false;
   bool _loaded = false;
+  String _ttsLang = 'en-US';
   StudyConfidence _confidence = StudyConfidence.unsure;
 
   @override
@@ -60,7 +63,7 @@ class _StudyScreenState extends State<StudyScreen> {
 
   Future<void> _initAudioAndTts() async {
     try {
-      await _tts.setLanguage('en-US');
+      await _tts.setLanguage(_ttsLang);
       await _tts.setSpeechRate(0.48);
     } catch (_) {}
     _audioPlayer.onPlayerStateChanged.listen((state) {
@@ -68,6 +71,22 @@ class _StudyScreenState extends State<StudyScreen> {
         setState(() => _isPlayingAudio = state == PlayerState.playing);
       }
     });
+  }
+
+  String _sanitizeForTts(String raw) {
+    return raw
+        .replaceAll(RegExp(r'\{\{c\d+::([^}:]+)(?:::[^}]+)?\}\}'), r'$1')
+        .replaceAll(RegExp(r'[→←•±×÷\[\]{}]'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+  }
+
+  Future<void> _toggleTtsLang() async {
+    final next = _ttsLang == 'en-US' ? 'pt-BR' : 'en-US';
+    setState(() => _ttsLang = next);
+    try {
+      await _tts.setLanguage(next);
+    } catch (_) {}
   }
 
   @override
@@ -112,15 +131,16 @@ class _StudyScreenState extends State<StudyScreen> {
   Future<void> _speakCard(Flashcard card) async {
     try {
       await _tts.stop();
-      final text = _showAnswer
+      final raw = _showAnswer
           ? (card.type == CardType.cloze
               ? '${ClozeParser.toAnswerText(card.front)}. ${card.back}'
               : card.back)
           : (card.type == CardType.cloze
               ? ClozeParser.toQuestionText(card.front)
               : card.front);
-      if (text.trim().isNotEmpty) {
-        await _tts.speak(text);
+      final cleaned = _sanitizeForTts(raw);
+      if (cleaned.isNotEmpty) {
+        await _tts.speak(cleaned);
       }
     } catch (_) {
       if (mounted) {
@@ -135,27 +155,49 @@ class _StudyScreenState extends State<StudyScreen> {
     if (_queue.isEmpty) return;
     await _audioPlayer.stop();
     await _tts.stop();
+    if (!mounted) return;
 
+    final provider = context.read<AppProvider>();
+    final maxAgain = provider.maxAgainRepeats;
+    final usedConfidence = _confidence;
     final item = _queue.removeAt(0);
-    final updated = await context.read<AppProvider>().reviewCardFsrs(
-          item.card,
-          grade,
-          confidence: _confidence,
-        );
+    final updated = await provider.reviewCardFsrs(
+      item.card,
+      grade,
+      confidence: usedConfidence,
+    );
+
+    if (!mounted) return;
+    var showBreakNudge = false;
 
     setState(() {
       _reviewedCount++;
       item.card = updated;
 
+      final isSuccess = grade == FsrsGrade.good || grade == FsrsGrade.easy;
+      if (usedConfidence == StudyConfidence.certain) {
+        if (isSuccess) {
+          _certainCorrect++;
+        } else {
+          _certainWrong++;
+        }
+      }
+
       if (grade == FsrsGrade.again) {
         _againCount++;
-        if (item.sameSessionRepeats < _maxAgainRepeats) {
+        _consecutiveAgain++;
+        if (_consecutiveAgain >= 3) {
+          showBreakNudge = true;
+          _consecutiveAgain = 0;
+        }
+        if (item.sameSessionRepeats < maxAgain) {
           item.sameSessionRepeats++;
           final insertAt = _queue.length >= 2 ? 2 : _queue.length;
           _queue.insert(insertAt, item);
         }
-      } else if (grade == FsrsGrade.hard) {
-        if (item.sameSessionRepeats < _maxHardRepeats) {
+      } else {
+        _consecutiveAgain = 0;
+        if (grade == FsrsGrade.hard && item.sameSessionRepeats < _maxHardRepeats) {
           item.sameSessionRepeats++;
           _queue.add(item);
         }
@@ -165,6 +207,16 @@ class _StudyScreenState extends State<StudyScreen> {
       _occluded = true;
       _confidence = StudyConfidence.unsure;
     });
+
+    if (showBreakNudge && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            '3 erros seguidos — que tal uma pausa de 2 min para consolidar a memória?',
+          ),
+        ),
+      );
+    }
   }
 
   Future<void> _confirmEndSession() async {
@@ -257,7 +309,33 @@ class _StudyScreenState extends State<StudyScreen> {
                     ],
                   ),
                 ),
-                const SizedBox(height: 28),
+                if (_certainCorrect + _certainWrong > 0) ...[
+                  const SizedBox(height: 12),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: (_certainWrong > 0
+                              ? AppTheme.accentAmber
+                              : AppTheme.primary)
+                          .withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Text(
+                      _certainWrong > 0
+                          ? 'Calibração: $_certainCorrect acerto(s) e $_certainWrong erro(s) com "Certeza" (alerta de ilusão de competência!).'
+                          : 'Calibração ótima: $_certainCorrect/ $_certainCorrect acertos com "Certeza"!',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: _certainWrong > 0
+                            ? AppTheme.accentAmber
+                            : AppTheme.primary,
+                      ),
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 24),
                 SizedBox(
                   width: double.infinity,
                   child: FilledButton(
@@ -292,8 +370,15 @@ class _StudyScreenState extends State<StudyScreen> {
           ),
           title: Text(widget.title),
           actions: [
+            TextButton(
+              onPressed: _toggleTtsLang,
+              child: Text(
+                _ttsLang == 'en-US' ? 'EN' : 'PT',
+                style: const TextStyle(fontWeight: FontWeight.w800),
+              ),
+            ),
             IconButton(
-              tooltip: 'Ouvir em inglês médico (TTS)',
+              tooltip: 'Ouvir card (TTS)',
               onPressed: () => _speakCard(card),
               icon: const Icon(Icons.volume_up_outlined),
             ),
@@ -322,26 +407,36 @@ class _StudyScreenState extends State<StudyScreen> {
             padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
             child: Column(
               children: [
-                // FSRS live telemetry bar
+                // Optional FSRS telemetry bar (hidden by default in Zen Mode)
                 Row(
                   children: [
-                    _TelemetryPill(
-                      label: 'R',
-                      value: '${(telemetry.retrievability * 100).round()}%',
-                      color: AppTheme.secondary,
-                    ),
-                    const SizedBox(width: 6),
-                    _TelemetryPill(
-                      label: 'S',
-                      value: '${telemetry.stability.toStringAsFixed(1)}d',
-                      color: AppTheme.primary,
-                    ),
-                    const SizedBox(width: 6),
-                    _TelemetryPill(
-                      label: 'D',
-                      value: '${telemetry.difficulty.toStringAsFixed(1)}/10',
-                      color: AppTheme.accentAmber,
-                    ),
+                    if (provider.showTelemetry) ...[
+                      _TelemetryPill(
+                        label: 'R',
+                        value: '${(telemetry.retrievability * 100).round()}%',
+                        color: AppTheme.secondary,
+                      ),
+                      const SizedBox(width: 6),
+                      _TelemetryPill(
+                        label: 'S',
+                        value: '${telemetry.stability.toStringAsFixed(1)}d',
+                        color: AppTheme.primary,
+                      ),
+                      const SizedBox(width: 6),
+                      _TelemetryPill(
+                        label: 'D',
+                        value: '${telemetry.difficulty.toStringAsFixed(1)}/10',
+                        color: AppTheme.accentAmber,
+                      ),
+                    ] else
+                      Text(
+                        'Modo Zen',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
                     const Spacer(),
                     Text(
                       '${_queue.length} na fila',

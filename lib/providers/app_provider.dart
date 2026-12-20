@@ -41,6 +41,11 @@ class AppProvider extends ChangeNotifier {
   static const _legacyGeminiKey = 'arce_gemini_key';
   static const _secureGeminiKey = 'arce_secure_gemini_key';
   static const _prefDesiredRetention = 'arce_desired_retention';
+  static const _prefShowTelemetry = 'arce_show_telemetry';
+  static const _prefMaxNewCards = 'arce_max_new_cards';
+  static const _prefMaxAgainRepeats = 'arce_max_again_repeats';
+  static const _prefExamDate = 'arce_exam_date';
+  static const _prefErrorQuestionIds = 'arce_error_question_ids';
 
   final StorageService _storage;
   final FlutterSecureStorage _secureStorage = const FlutterSecureStorage();
@@ -54,10 +59,15 @@ class AppProvider extends ChangeNotifier {
   List<DiscriminationDrill> _drills = [];
   List<MnemonicEntry> _mnemonics = [];
   Map<String, double> _systemMastery = {};
+  Set<String> _errorQuestionIds = {};
   bool _initialized = false;
 
   int _dailyGoal = 25;
+  int _maxNewCardsPerDay = 20;
+  int _maxAgainRepeats = 2;
+  bool _showTelemetry = false; // Zen mode default (reduces extraneous cognitive load)
   double _desiredRetention = 0.90;
+  DateTime? _examDate;
   ThemeMode _themeMode = ThemeMode.system;
   String _geminiApiKey = '';
 
@@ -68,11 +78,26 @@ class AppProvider extends ChangeNotifier {
   List<Flashcard> get cards => List.unmodifiable(_cards);
   List<ReviewLog> get logs => List.unmodifiable(_logs);
   List<UsmleQuestion> get questions => List.unmodifiable(_questions);
+  List<UsmleQuestion> get errorQuestions =>
+      _questions.where((q) => _errorQuestionIds.contains(q.id)).toList();
+  Set<String> get errorQuestionIds => Set.unmodifiable(_errorQuestionIds);
   List<DiscriminationDrill> get drills => List.unmodifiable(_drills);
   List<MnemonicEntry> get mnemonics => List.unmodifiable(_mnemonics);
   Map<String, double> get systemMastery => Map.unmodifiable(_systemMastery);
   int get dailyGoal => _dailyGoal;
+  int get maxNewCardsPerDay => _maxNewCardsPerDay;
+  int get maxAgainRepeats => _maxAgainRepeats;
+  bool get showTelemetry => _showTelemetry;
   double get desiredRetention => _desiredRetention;
+  DateTime? get examDate => _examDate;
+  int? get daysUntilExam {
+    if (_examDate == null) return null;
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final target = DateTime(_examDate!.year, _examDate!.month, _examDate!.day);
+    return target.difference(today).inDays;
+  }
+
   ThemeMode get themeMode => _themeMode;
   String get geminiApiKey => _geminiApiKey;
 
@@ -90,8 +115,15 @@ class AppProvider extends ChangeNotifier {
 
     final prefs = _storage.prefs;
     _dailyGoal = prefs.getInt(_prefDailyGoal) ?? 25;
+    _maxNewCardsPerDay = (prefs.getInt(_prefMaxNewCards) ?? 20).clamp(5, 80);
+    _maxAgainRepeats = (prefs.getInt(_prefMaxAgainRepeats) ?? 2).clamp(1, 3);
+    _showTelemetry = prefs.getBool(_prefShowTelemetry) ?? false;
     _desiredRetention =
         (prefs.getDouble(_prefDesiredRetention) ?? 0.90).clamp(0.75, 0.97);
+    final rawExam = prefs.getString(_prefExamDate);
+    _examDate = rawExam != null ? DateTime.tryParse(rawExam) : null;
+    _errorQuestionIds =
+        (prefs.getStringList(_prefErrorQuestionIds) ?? []).toSet();
 
     // Load Gemini key securely (migrate legacy plaintext key if present)
     try {
@@ -178,8 +210,15 @@ class AppProvider extends ChangeNotifier {
 
   List<Flashcard> allDueCards() {
     final now = DateTime.now().toUtc();
-    return _cards.where((c) => c.isDue(now)).toList()
+    final reviews = _cards
+        .where((c) => c.status != CardStatus.newCard && c.isDue(now))
+        .toList()
       ..sort((a, b) => a.dueDate.compareTo(b.dueDate));
+    final newCards = _cards
+        .where((c) => c.status == CardStatus.newCard && c.isDue(now))
+        .take(_maxNewCardsPerDay)
+        .toList();
+    return [...reviews, ...newCards];
   }
 
   DeckStats statsForDeck(String deckId) {
@@ -501,13 +540,14 @@ class AppProvider extends ChangeNotifier {
     return updated;
   }
 
-  /// Updates BKT mastery & review logs when answering a vignette question or discrimination drill.
+  /// Updates BKT mastery, review logs, and Error Log when answering a vignette or drill.
   Future<void> recordPracticeAttempt({
     required String systemId,
     required String itemId,
     required bool isCorrect,
     StudyConfidence confidence = StudyConfidence.unsure,
     ItemDifficulty difficulty = ItemDifficulty.medium,
+    bool isQuestion = false,
   }) async {
     final now = DateTime.now().toUtc();
     final nextProb = BktEngine.updateBkt(
@@ -518,6 +558,16 @@ class AppProvider extends ChangeNotifier {
     );
     _systemMastery[systemId] = nextProb;
     await _storage.upsertSystemMastery(systemId, nextProb);
+
+    if (isQuestion) {
+      if (isCorrect) {
+        _errorQuestionIds.remove(itemId);
+      } else {
+        _errorQuestionIds.add(itemId);
+      }
+      await _storage.prefs
+          .setStringList(_prefErrorQuestionIds, _errorQuestionIds.toList());
+    }
 
     final log = ReviewLog(
       id: _uuid.v4(),
@@ -535,6 +585,7 @@ class AppProvider extends ChangeNotifier {
   Future<void> addMnemonic({
     required String systemId,
     required String title,
+    String mechanism = '',
     required String content,
     required String concept,
   }) async {
@@ -542,6 +593,7 @@ class AppProvider extends ChangeNotifier {
       id: _uuid.v4(),
       systemId: systemId,
       title: title.trim(),
+      mechanism: mechanism.trim(),
       content: content.trim(),
       concept: concept.trim(),
       tags: const ['custom'],
@@ -554,6 +606,34 @@ class AppProvider extends ChangeNotifier {
   Future<void> setDailyGoal(int goal) async {
     _dailyGoal = goal.clamp(5, 200);
     await _storage.prefs.setInt(_prefDailyGoal, _dailyGoal);
+    notifyListeners();
+  }
+
+  Future<void> setMaxNewCardsPerDay(int cap) async {
+    _maxNewCardsPerDay = cap.clamp(5, 80);
+    await _storage.prefs.setInt(_prefMaxNewCards, _maxNewCardsPerDay);
+    notifyListeners();
+  }
+
+  Future<void> setMaxAgainRepeats(int value) async {
+    _maxAgainRepeats = value.clamp(1, 3);
+    await _storage.prefs.setInt(_prefMaxAgainRepeats, _maxAgainRepeats);
+    notifyListeners();
+  }
+
+  Future<void> setShowTelemetry(bool value) async {
+    _showTelemetry = value;
+    await _storage.prefs.setBool(_prefShowTelemetry, _showTelemetry);
+    notifyListeners();
+  }
+
+  Future<void> setExamDate(DateTime? date) async {
+    _examDate = date;
+    if (date == null) {
+      await _storage.prefs.remove(_prefExamDate);
+    } else {
+      await _storage.prefs.setString(_prefExamDate, date.toIso8601String());
+    }
     notifyListeners();
   }
 

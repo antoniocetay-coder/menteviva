@@ -103,64 +103,84 @@ class _StatsScreenState extends State<StatsScreen> {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 40),
         children: [
-          // USMLE Readiness Banner
-          Container(
-            padding: const EdgeInsets.all(18),
-            decoration: BoxDecoration(
-              gradient: const LinearGradient(
-                colors: [Color(0xFF0F172A), Color(0xFF312E81)],
+          // Exam countdown (Dedicated Period)
+          if (provider.daysUntilExam != null) ...[
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              decoration: BoxDecoration(
+                color: AppTheme.primary.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(16),
               ),
-              borderRadius: BorderRadius.circular(22),
-            ),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'STEP 1 PASS PROB.',
-                        style: TextStyle(
-                          color: Colors.white70,
-                          fontSize: 10,
-                          letterSpacing: 1.1,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        '$passPct%',
-                        style: const TextStyle(
-                          color: Color(0xFF34D399),
-                          fontSize: 28,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                    ],
+              child: Row(
+                children: [
+                  const Icon(Icons.event_available_rounded,
+                      color: AppTheme.primary),
+                  const SizedBox(width: 10),
+                  Text(
+                    provider.daysUntilExam! >= 0
+                        ? 'Contagem para a prova: ${provider.daysUntilExam} dia(s)'
+                        : 'Data da prova já passou — atualize abaixo.',
+                    style: const TextStyle(fontWeight: FontWeight.w700),
                   ),
-                ),
-                Container(width: 1, height: 42, color: Colors.white24),
-                const SizedBox(width: 16),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+          ],
+
+          // Long-term score projections isolated to reduce daily test anxiety
+          Card(
+            child: ExpansionTile(
+              shape: const Border(),
+              leading: const Icon(Icons.trending_up_rounded,
+                  color: AppTheme.secondary),
+              title: const Text(
+                'Projeções de longo prazo (opcional)',
+                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+              ),
+              subtitle: const Text(
+                'Step 1 Pass Prob. & Step 2 CK estimado',
+                style: TextStyle(fontSize: 12),
+              ),
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                  child: Row(
                     children: [
-                      const Text(
-                        'STEP 2 CK PROJ.',
-                        style: TextStyle(
-                          color: Colors.white70,
-                          fontSize: 10,
-                          letterSpacing: 1.1,
-                          fontWeight: FontWeight.w700,
+                      Expanded(
+                        child: Column(
+                          children: [
+                            const Text('STEP 1 PASS PROB.',
+                                style: TextStyle(
+                                    fontSize: 10, fontWeight: FontWeight.w700)),
+                            const SizedBox(height: 4),
+                            Text(
+                              '$passPct%',
+                              style: const TextStyle(
+                                color: AppTheme.secondary,
+                                fontSize: 26,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                      const SizedBox(height: 4),
-                      Text(
-                        '$step2Score',
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 28,
-                          fontWeight: FontWeight.w800,
+                      Expanded(
+                        child: Column(
+                          children: [
+                            const Text('STEP 2 CK PROJ.',
+                                style: TextStyle(
+                                    fontSize: 10, fontWeight: FontWeight.w700)),
+                            const SizedBox(height: 4),
+                            Text(
+                              '$step2Score',
+                              style: const TextStyle(
+                                color: AppTheme.primary,
+                                fontSize: 26,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ],
@@ -418,6 +438,98 @@ class _StatsScreenState extends State<StatsScreen> {
                     max: 0.97,
                     divisions: 22,
                     onChanged: (v) => provider.setDesiredRetention(v),
+                  ),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton.icon(
+                      onPressed: () => provider.setDesiredRetention(0.95),
+                      icon: const Icon(Icons.bolt_rounded, size: 16),
+                      label: const Text('Modo Pré-Prova (95%)'),
+                    ),
+                  ),
+                  const Divider(),
+                  Row(
+                    children: [
+                      const Text('Teto de cards novos/dia',
+                          style: TextStyle(fontWeight: FontWeight.w600)),
+                      const Spacer(),
+                      Text(
+                        '${provider.maxNewCardsPerDay}/dia',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w700,
+                          color: AppTheme.accentSky,
+                        ),
+                      ),
+                    ],
+                  ),
+                  Slider(
+                    value: provider.maxNewCardsPerDay.toDouble(),
+                    min: 5,
+                    max: 60,
+                    divisions: 11,
+                    onChanged: (v) => provider.setMaxNewCardsPerDay(v.round()),
+                  ),
+                  Row(
+                    children: [
+                      const Text('Repetições "Again" na sessão',
+                          style: TextStyle(fontWeight: FontWeight.w600)),
+                      const Spacer(),
+                      Text(
+                        '${provider.maxAgainRepeats}x',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w700,
+                          color: AppTheme.accentAmber,
+                        ),
+                      ),
+                    ],
+                  ),
+                  Slider(
+                    value: provider.maxAgainRepeats.toDouble(),
+                    min: 1,
+                    max: 3,
+                    divisions: 2,
+                    onChanged: (v) => provider.setMaxAgainRepeats(v.round()),
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text(
+                      'Mostrar telemetria R/S/D no estudo',
+                      style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                    ),
+                    subtitle: const Text(
+                      'Desativado = Modo Zen (menor carga cognitiva)',
+                      style: TextStyle(fontSize: 12),
+                    ),
+                    value: provider.showTelemetry,
+                    onChanged: (v) => provider.setShowTelemetry(v),
+                  ),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.event_rounded),
+                    title: const Text(
+                      'Data da prova (Countdown)',
+                      style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                    ),
+                    subtitle: Text(
+                      provider.examDate == null
+                          ? 'Não definida'
+                          : '${provider.examDate!.day}/${provider.examDate!.month}/${provider.examDate!.year}',
+                    ),
+                    trailing: TextButton(
+                      onPressed: () async {
+                        final picked = await showDatePicker(
+                          context: context,
+                          initialDate: provider.examDate ??
+                              DateTime.now().add(const Duration(days: 60)),
+                          firstDate: DateTime.now(),
+                          lastDate: DateTime.now().add(const Duration(days: 730)),
+                        );
+                        if (picked != null && context.mounted) {
+                          await provider.setExamDate(picked);
+                        }
+                      },
+                      child: const Text('Definir'),
+                    ),
                   ),
                   const Divider(),
                   const SizedBox(height: 8),

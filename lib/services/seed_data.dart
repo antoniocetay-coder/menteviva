@@ -174,6 +174,12 @@ class SeedData {
         correctIndex: 1,
         explanation:
             'Beck triad (hypotension, JVD, muffled heart sounds) + pulsus paradoxus (>10 mmHg drop) 5–10 days post-MI points to ventricular free wall rupture causing hemopericardium and cardiac tamponade → impaired diastolic ventricular filling.',
+        optionExplanations: const {
+          0: 'Papillary muscle rupture causes a new holosystolic murmur and acute pulmonary edema (2–7 days post-MI), not pulsus paradoxus.',
+          2: 'Ventricular septal rupture causes a harsh holosystolic murmur at the LLSB with a step-up in RV O₂ saturation.',
+          3: 'AV block causes bradycardia without JVD/muffled heart sounds.',
+          4: 'Dressler syndrome occurs 2–6 weeks post-MI and rarely causes acute shock.',
+        },
         difficulty: ItemDifficulty.medium,
         createdAt: now,
       ),
@@ -193,6 +199,12 @@ class SeedData {
         correctIndex: 1,
         explanation:
             'FENa > 2%, UNa > 40 mEq/L, BUN:Cr < 15:1, and muddy brown granular casts are hallmark findings of intrinsic tubular injury (ATN).',
+        optionExplanations: const {
+          0: 'Prerenal shows FENa < 1%, UNa < 20 mEq/L, and hyaline casts.',
+          2: 'AIN classically shows WBC casts, eosinophiluria, rash, and fever after drugs.',
+          3: 'Minimal change disease causes nephrotic-range proteinuria without granular casts.',
+          4: 'Postrenal obstruction causes hydronephrosis on ultrasound.',
+        },
         difficulty: ItemDifficulty.medium,
         createdAt: now,
       ),
@@ -212,6 +224,12 @@ class SeedData {
         correctIndex: 2,
         explanation:
             'Daptomycin is inactivated by pulmonary surfactant and must NEVER be used to treat MRSA pneumonia (use vancomycin or linezolid instead).',
+        optionExplanations: const {
+          0: 'Vancomycin is first-line for MRSA pneumonia and bacteremia.',
+          1: 'Linezolid achieves excellent lung penetration and is a preferred MRSA pneumonia option.',
+          3: 'Ceftaroline is a 5th-generation cephalosporin active against MRSA.',
+          4: 'TMP-SMX is commonly used for mild skin/soft-tissue MRSA.',
+        },
         difficulty: ItemDifficulty.hard,
         createdAt: now,
       ),
@@ -231,6 +249,12 @@ class SeedData {
         correctIndex: 1,
         explanation:
             'Lateral medullary (Wallenberg) syndrome = PICA occlusion. Unique clue: dysphagia and hoarseness from nucleus ambiguus involvement.',
+        optionExplanations: const {
+          0: 'ASA occlusion causes medial medullary syndrome (contralateral hemiparesis + tongue deviation).',
+          2: 'AICA causes lateral pontine syndrome (facial paralysis + hearing loss).',
+          3: 'SCA mainly affects superior cerebellar peduncle (ataxia).',
+          4: 'MCA causes cortical contralateral weakness/sensory loss and aphasia.',
+        },
         difficulty: ItemDifficulty.medium,
         createdAt: now,
       ),
@@ -298,6 +322,8 @@ class SeedData {
         id: 'mnem_renal_1',
         systemId: 'Renal',
         title: 'OH DANG (Loop Diuretics)',
+        mechanism:
+            'Bloqueia NKCC2 na alça ascendente espessa → perda de Na⁺, K⁺, Ca²⁺ e Mg²⁺ + competição com secreção tubular de ácido úrico.',
         content:
             'O – Ototoxicity\nH – Hypokalemia\nD – Dehydration\nA – Allergy (sulfa)\nN – Nephritis (interstitial)\nG – Gout',
         concept: 'Loop Diuretics',
@@ -307,6 +333,8 @@ class SeedData {
         id: 'mnem_renal_2',
         systemId: 'Renal',
         title: 'MUDPILES (High Anion Gap Acidosis)',
+        mechanism:
+            'Acúmulo de ácidos orgânicos não mensurados consome HCO₃⁻ e eleva o ânion gap (>12 mEq/L).',
         content:
             'M – Methanol\nU – Uremia\nD – DKA\nP – Propylene glycol\nI – Iron / Isoniazid\nL – Lactic acidosis\nE – Ethylene glycol\nS – Salicylates',
         concept: 'Metabolic Acidosis',
@@ -316,6 +344,8 @@ class SeedData {
         id: 'mnem_cardio_1',
         systemId: 'Cardiovascular',
         title: 'Beck Triad (Cardiac Tamponade)',
+        mechanism:
+            'Líquido sob pressão no pericárdio comprime as câmaras cardíacas → queda do enchimento diastólico e do débito cardíaco.',
         content:
             '1. Hypotension\n2. Distended neck veins (JVD)\n3. Muffled / distant heart sounds\n+ Pulsus paradoxus (>10 mmHg)',
         concept: 'Cardiac Tamponade',
@@ -325,6 +355,8 @@ class SeedData {
         id: 'mnem_micro_1',
         systemId: 'Microbiology',
         title: 'SHiN (IgA Protease Bacteria)',
+        mechanism:
+            'Cliva IgA secretora nas mucosas respiratória/geniturinária, facilitando colonização e invasão.',
         content:
             'S – Streptococcus pneumoniae\nH – Haemophilus influenzae type B\nN – Neisseria (gonorrhoeae & meningitidis)',
         concept: 'Virulence Factors',
@@ -334,6 +366,8 @@ class SeedData {
         id: 'mnem_endo_1',
         systemId: 'Endocrine',
         title: '5 P\'s of Pheochromocytoma',
+        mechanism:
+            'Tumor de células cromafins secreta catecolaminas em surtos → ativação adrenérgica α1/β1 episódica.',
         content:
             'P – Pressure (HTN)\nP – Pain (headache)\nP – Perspiration\nP – Palpitations\nP – Pallor',
         concept: 'Pheochromocytoma',
