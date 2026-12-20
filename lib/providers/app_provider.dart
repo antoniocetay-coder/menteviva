@@ -46,6 +46,7 @@ class AppProvider extends ChangeNotifier {
   static const _prefMaxAgainRepeats = 'arce_max_again_repeats';
   static const _prefExamDate = 'arce_exam_date';
   static const _prefErrorQuestionIds = 'arce_error_question_ids';
+  static const _prefErrorStreaks = 'arce_error_streaks';
 
   final StorageService _storage;
   final FlutterSecureStorage _secureStorage = const FlutterSecureStorage();
@@ -60,6 +61,7 @@ class AppProvider extends ChangeNotifier {
   List<MnemonicEntry> _mnemonics = [];
   Map<String, double> _systemMastery = {};
   Set<String> _errorQuestionIds = {};
+  Map<String, int> _errorStreaks = {};
   bool _initialized = false;
 
   int _dailyGoal = 25;
@@ -81,6 +83,7 @@ class AppProvider extends ChangeNotifier {
   List<UsmleQuestion> get errorQuestions =>
       _questions.where((q) => _errorQuestionIds.contains(q.id)).toList();
   Set<String> get errorQuestionIds => Set.unmodifiable(_errorQuestionIds);
+  int errorStreakFor(String questionId) => _errorStreaks[questionId] ?? 0;
   List<DiscriminationDrill> get drills => List.unmodifiable(_drills);
   List<MnemonicEntry> get mnemonics => List.unmodifiable(_mnemonics);
   Map<String, double> get systemMastery => Map.unmodifiable(_systemMastery);
@@ -122,8 +125,20 @@ class AppProvider extends ChangeNotifier {
         (prefs.getDouble(_prefDesiredRetention) ?? 0.90).clamp(0.75, 0.97);
     final rawExam = prefs.getString(_prefExamDate);
     _examDate = rawExam != null ? DateTime.tryParse(rawExam) : null;
-    _errorQuestionIds =
-        (prefs.getStringList(_prefErrorQuestionIds) ?? []).toSet();
+
+    // Load Error Log and automatically prune orphan IDs
+    final validQuestionIds = _questions.map((q) => q.id).toSet();
+    _errorQuestionIds = (prefs.getStringList(_prefErrorQuestionIds) ?? [])
+        .where(validQuestionIds.contains)
+        .toSet();
+    final rawStreaks = prefs.getStringList(_prefErrorStreaks) ?? [];
+    _errorStreaks = {};
+    for (final entry in rawStreaks) {
+      final parts = entry.split(':');
+      if (parts.length == 2 && validQuestionIds.contains(parts[0])) {
+        _errorStreaks[parts[0]] = int.tryParse(parts[1]) ?? 0;
+      }
+    }
 
     // Load Gemini key securely (migrate legacy plaintext key if present)
     try {
@@ -585,12 +600,25 @@ class AppProvider extends ChangeNotifier {
 
     if (isQuestion) {
       if (isCorrect) {
-        _errorQuestionIds.remove(itemId);
+        if (_errorQuestionIds.contains(itemId)) {
+          final nextStreak = (_errorStreaks[itemId] ?? 0) + 1;
+          if (nextStreak >= 2) {
+            _errorQuestionIds.remove(itemId);
+            _errorStreaks.remove(itemId);
+          } else {
+            _errorStreaks[itemId] = nextStreak;
+          }
+        }
       } else {
         _errorQuestionIds.add(itemId);
+        _errorStreaks[itemId] = 0;
       }
       await _storage.prefs
           .setStringList(_prefErrorQuestionIds, _errorQuestionIds.toList());
+      await _storage.prefs.setStringList(
+        _prefErrorStreaks,
+        _errorStreaks.entries.map((e) => '${e.key}:${e.value}').toList(),
+      );
     }
 
     final log = ReviewLog(

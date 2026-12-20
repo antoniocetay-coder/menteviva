@@ -80,7 +80,7 @@ class UsmleQuestion {
       concept: (map['concept'] as String?) ?? '',
       vignette: map['vignette'] as String,
       options: decoded,
-      correctIndex: (map['correctIndex'] as int?) ?? 0,
+      correctIndex: (map['correctIndex'] as num?)?.toInt() ?? 0,
       explanation: (map['explanation'] as String?) ?? '',
       optionExplanations: parsedExplanations,
       difficulty: ItemDifficulty.values.firstWhere(

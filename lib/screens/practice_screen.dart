@@ -160,7 +160,22 @@ class _PracticeScreenState extends State<PracticeScreen> {
               children: [
                 Row(
                   children: [
-                    Chip(label: Text('${q.systemId} • ${q.concept}')),
+                    Flexible(
+                      child: Chip(label: Text('${q.systemId} • ${q.concept}')),
+                    ),
+                    const SizedBox(width: 6),
+                    if (provider.errorQuestionIds.contains(q.id))
+                      Chip(
+                        backgroundColor: AppTheme.accentAmber.withValues(alpha: 0.14),
+                        label: Text(
+                          '${provider.errorStreakFor(q.id)}/2 p/ sair',
+                          style: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: AppTheme.accentAmber,
+                          ),
+                        ),
+                      ),
                     const Spacer(),
                     Text(
                       '${(_qIdx % list.length) + 1}/${list.length}',
@@ -477,6 +492,52 @@ class _PracticeScreenState extends State<PracticeScreen> {
                 ),
                 const SizedBox(height: 6),
                 Text(d.pivotExplanation, style: const TextStyle(height: 1.45)),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: (d.conceptA == d.correctConcept
+                                  ? AppTheme.secondary
+                                  : Colors.grey)
+                              .withValues(alpha: 0.1),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text(
+                          '${d.conceptA == d.correctConcept ? '✅' : '⚖️'} ${d.conceptA}',
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: (d.conceptB == d.correctConcept
+                                  ? AppTheme.secondary
+                                  : Colors.grey)
+                              .withValues(alpha: 0.1),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text(
+                          '${d.conceptB == d.correctConcept ? '✅' : '⚖️'} ${d.conceptB}',
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ],
             ),
           ),

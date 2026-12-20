@@ -294,16 +294,41 @@ class _TaxonomyScreenState extends State<TaxonomyScreen> {
               Wrap(
                 spacing: 8,
                 runSpacing: 8,
-                children: prereqs
-                    .map(
-                      (p) => Chip(
-                        avatar: const Icon(Icons.account_tree_outlined, size: 15),
-                        label: Text(p, style: const TextStyle(fontSize: 12)),
-                      ),
-                    )
-                    .toList(),
+                children: prereqs.map((p) {
+                  final mastery = context.read<AppProvider>().averageMastery;
+                  final ok = mastery >= 0.65;
+                  return Chip(
+                    avatar: Icon(
+                      ok ? Icons.check_circle_rounded : Icons.warning_amber_rounded,
+                      size: 16,
+                      color: ok ? AppTheme.secondary : AppTheme.accentAmber,
+                    ),
+                    label: Text(p, style: const TextStyle(fontSize: 12)),
+                  );
+                }).toList(),
               ),
             ],
+            const SizedBox(height: 16),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                onPressed: () {
+                  Navigator.pop(ctx);
+                  final provider = context.read<AppProvider>();
+                  if (provider.decks.isNotEmpty) {
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => DeckDetailScreen(
+                          deckId: provider.weakSystems.first.id,
+                        ),
+                      ),
+                    );
+                  }
+                },
+                icon: const Icon(Icons.play_arrow_rounded),
+                label: const Text('Estudar sistema prioritário'),
+              ),
+            ),
           ],
         ),
       ),
