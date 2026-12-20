@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:menteviva/models/flashcard.dart';
+import 'package:menteviva/models/mnemonic.dart';
+import 'package:menteviva/models/question.dart';
 import 'package:menteviva/services/ai_card_generator.dart';
 import 'package:menteviva/services/bkt_engine.dart';
 import 'package:menteviva/services/cloze_parser.dart';
@@ -134,13 +136,24 @@ Hope this helps!
   });
 
   group('StorageService backup schema validator', () {
-    test('rejects malformed or incomplete JSON without throwing', () {
+    test('rejects malformed, incomplete, or orphan-card JSON without throwing', () {
       expect(StorageService.validateBackupJson('').valid, isFalse);
       expect(StorageService.validateBackupJson('not json').valid, isFalse);
       expect(StorageService.validateBackupJson('{}').valid, isFalse);
       expect(
         StorageService.validateBackupJson(
           jsonEncode({'decks': [{'id': 123}], 'flashcards': []}),
+        ).valid,
+        isFalse,
+      );
+      expect(
+        StorageService.validateBackupJson(
+          jsonEncode({
+            'decks': [{'id': 'Cardiovascular', 'name': 'Cardiovascular'}],
+            'flashcards': [
+              {'id': 'c1', 'deckId': 'MissingDeck', 'front': 'Q', 'back': 'A'}
+            ],
+          }),
         ).valid,
         isFalse,
       );
@@ -168,6 +181,47 @@ Hope this helps!
       expect(ClozeParser.hasCloze(text), isTrue);
       expect(ClozeParser.toQuestionText(text),
           'Dressler syndrome occurs [timing] post-MI.');
+    });
+
+    test('sanitizeForTts strips cloze markup and symbolic punctuation', () {
+      const raw = 'Loop diuretics block {{c1::Na-K-2Cl::transporter}} → ↑K⁺ • [test]';
+      final cleaned = ClozeParser.sanitizeForTts(raw);
+      expect(cleaned, isNot(contains('{{')));
+      expect(cleaned, isNot(contains('→')));
+      expect(cleaned, contains('Na-K-2Cl'));
+    });
+  });
+
+  group('v3.1.1 serialization round-trips', () {
+    test('MnemonicEntry preserves MECH:: prefix across toMap/fromMap', () {
+      final entry = MnemonicEntry(
+        id: 'm1',
+        systemId: 'Renal',
+        title: 'OH DANG',
+        mechanism: 'Blocks NKCC2 in TAL',
+        content: 'O - Ototoxicity',
+        concept: 'Loop Diuretics',
+        tags: const ['pharma'],
+      );
+      final restored = MnemonicEntry.fromMap(entry.toMap());
+      expect(restored.mechanism, 'Blocks NKCC2 in TAL');
+      expect(restored.content, 'O - Ototoxicity');
+    });
+
+    test('UsmleQuestion preserves optionExplanationsJson across toMap/fromMap', () {
+      final q = UsmleQuestion(
+        id: 'q1',
+        systemId: 'Renal',
+        concept: 'ATN',
+        vignette: 'Sepsis + muddy brown casts',
+        options: const ['Prerenal', 'ATN'],
+        correctIndex: 1,
+        explanation: 'Intrinsic tubular injury.',
+        optionExplanations: const {0: 'Prerenal has FENa < 1%.'},
+        createdAt: DateTime.utc(2026, 12, 20),
+      );
+      final restored = UsmleQuestion.fromMap(q.toMap());
+      expect(restored.optionExplanations[0], 'Prerenal has FENa < 1%.');
     });
   });
 }

@@ -73,14 +73,6 @@ class _StudyScreenState extends State<StudyScreen> {
     });
   }
 
-  String _sanitizeForTts(String raw) {
-    return raw
-        .replaceAll(RegExp(r'\{\{c\d+::([^}:]+)(?:::[^}]+)?\}\}'), r'$1')
-        .replaceAll(RegExp(r'[→←•±×÷\[\]{}]'), ' ')
-        .replaceAll(RegExp(r'\s+'), ' ')
-        .trim();
-  }
-
   Future<void> _toggleTtsLang() async {
     final next = _ttsLang == 'en-US' ? 'pt-BR' : 'en-US';
     setState(() => _ttsLang = next);
@@ -138,7 +130,7 @@ class _StudyScreenState extends State<StudyScreen> {
           : (card.type == CardType.cloze
               ? ClozeParser.toQuestionText(card.front)
               : card.front);
-      final cleaned = _sanitizeForTts(raw);
+      final cleaned = ClozeParser.sanitizeForTts(raw);
       if (cleaned.isNotEmpty) {
         await _tts.speak(cleaned);
       }
@@ -323,7 +315,7 @@ class _StudyScreenState extends State<StudyScreen> {
                     child: Text(
                       _certainWrong > 0
                           ? 'Calibração: $_certainCorrect acerto(s) e $_certainWrong erro(s) com "Certeza" (alerta de ilusão de competência!).'
-                          : 'Calibração ótima: $_certainCorrect/ $_certainCorrect acertos com "Certeza"!',
+                          : 'Calibração ótima: $_certainCorrect/$_certainCorrect acertos com "Certeza"!',
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         fontSize: 12,

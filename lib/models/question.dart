@@ -29,6 +29,10 @@ class UsmleQuestion {
   });
 
   Map<String, dynamic> toMap() {
+    final encodedExplanations = {
+      for (final entry in optionExplanations.entries)
+        entry.key.toString(): entry.value,
+    };
     return {
       'id': id,
       'systemId': systemId,
@@ -37,6 +41,7 @@ class UsmleQuestion {
       'optionsJson': jsonEncode(options),
       'correctIndex': correctIndex,
       'explanation': explanation,
+      'optionExplanationsJson': jsonEncode(encodedExplanations),
       'difficulty': difficulty.name,
       'isIsomorphic': isIsomorphic ? 1 : 0,
       'createdAt': createdAt.toUtc().toIso8601String(),
@@ -48,6 +53,25 @@ class UsmleQuestion {
     final decoded = (jsonDecode(rawOptions) as List<dynamic>)
         .map((e) => e.toString())
         .toList();
+
+    final parsedExplanations = <int, String>{};
+    final rawExp = map['optionExplanationsJson'] as String?;
+    if (rawExp != null && rawExp.trim().isNotEmpty) {
+      try {
+        final expMap = jsonDecode(rawExp);
+        if (expMap is Map) {
+          expMap.forEach((k, v) {
+            final idx = int.tryParse(k.toString());
+            if (idx != null && v != null) {
+              parsedExplanations[idx] = v.toString();
+            }
+          });
+        }
+      } catch (_) {
+        // Keep empty map on malformed optional explanations
+      }
+    }
+
     final diffName = map['difficulty'] as String? ?? 'medium';
 
     return UsmleQuestion(
@@ -58,13 +82,15 @@ class UsmleQuestion {
       options: decoded,
       correctIndex: (map['correctIndex'] as int?) ?? 0,
       explanation: (map['explanation'] as String?) ?? '',
+      optionExplanations: parsedExplanations,
       difficulty: ItemDifficulty.values.firstWhere(
         (e) => e.name == diffName,
         orElse: () => ItemDifficulty.medium,
       ),
       isIsomorphic: ((map['isIsomorphic'] as int?) ?? 0) == 1,
-      createdAt: DateTime.tryParse((map['createdAt'] as String?) ?? '')?.toUtc() ??
-          DateTime.now().toUtc(),
+      createdAt:
+          DateTime.tryParse((map['createdAt'] as String?) ?? '')?.toUtc() ??
+              DateTime.now().toUtc(),
     );
   }
 }

@@ -66,4 +66,16 @@ class ClozeParser {
     final selected = text.substring(start, end);
     return '${text.substring(0, start)}{{c$index::$selected}}${text.substring(end)}';
   }
+
+  /// Removes cloze markup and symbolic punctuation for clean TTS playback.
+  static String sanitizeForTts(String raw) {
+    return raw
+        .replaceAllMapped(
+          RegExp(r'\{\{c\d+::([^}:]+)(?:::[^}]+)?\}\}'),
+          (m) => m.group(1) ?? '',
+        )
+        .replaceAll(RegExp(r'[→←•±×÷\[\]{}]'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+  }
 }

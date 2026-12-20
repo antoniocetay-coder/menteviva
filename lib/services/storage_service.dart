@@ -28,7 +28,7 @@ class BackupValidationResult {
 
 class StorageService {
   static const _dbName = 'arce_usmle.db';
-  static const _dbVersion = 3;
+  static const _dbVersion = 4;
 
   static const _webDecksKey = 'arce_web_decks_v3';
   static const _webCardsKey = 'arce_web_cards_v3';
@@ -195,6 +195,24 @@ class StorageService {
               conflictAlgorithm: ConflictAlgorithm.ignore,
             );
           }
+          if (oldVersion < 4) {
+            await _safeAddColumn(txn, 'questions', 'optionExplanationsJson TEXT');
+            // Backfill distractor explanations on built-in seed questions
+            for (final q in SeedData.initialQuestions()) {
+              final map = q.toMap();
+              await txn.update(
+                'questions',
+                {'optionExplanationsJson': map['optionExplanationsJson']},
+                where: 'id = ? AND (optionExplanationsJson IS NULL OR optionExplanationsJson = \'\' OR optionExplanationsJson = \'{}\')',
+                whereArgs: [q.id],
+              );
+            }
+            await txn.insert(
+              'schema_migrations',
+              {'version': 4, 'appliedAt': DateTime.now().toUtc().toIso8601String()},
+              conflictAlgorithm: ConflictAlgorithm.ignore,
+            );
+          }
         });
       },
       onConfigure: (db) async {
@@ -213,6 +231,7 @@ class StorageService {
         optionsJson TEXT NOT NULL,
         correctIndex INTEGER NOT NULL,
         explanation TEXT,
+        optionExplanationsJson TEXT,
         difficulty TEXT NOT NULL,
         isIsomorphic INTEGER NOT NULL DEFAULT 0,
         createdAt TEXT NOT NULL
@@ -489,6 +508,7 @@ class StorageService {
         decks.add(Deck.fromMap(map));
       }
 
+      final deckIds = decks.map((d) => d.id).toSet();
       final cards = <Flashcard>[];
       for (final item in rawCards) {
         if (item is! Map) {
@@ -499,6 +519,13 @@ class StorageService {
           return const BackupValidationResult(
             valid: false,
             error: 'Flashcard sem "id", "deckId" ou "front" válidos.',
+          );
+        }
+        final deckId = map['deckId'] as String;
+        if (!deckIds.contains(deckId)) {
+          return BackupValidationResult(
+            valid: false,
+            error: 'Integridade inválida: card "${map['id']}" aponta para deck inexistente "$deckId".',
           );
         }
         cards.add(Flashcard.fromMap(map));

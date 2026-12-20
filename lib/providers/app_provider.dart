@@ -214,11 +214,35 @@ class AppProvider extends ChangeNotifier {
         .where((c) => c.status != CardStatus.newCard && c.isDue(now))
         .toList()
       ..sort((a, b) => a.dueDate.compareTo(b.dueDate));
-    final newCards = _cards
-        .where((c) => c.status == CardStatus.newCard && c.isDue(now))
-        .take(_maxNewCardsPerDay)
-        .toList();
-    return [...reviews, ...newCards];
+
+    final byDeck = <String, List<Flashcard>>{};
+    for (final c in _cards) {
+      if (c.status == CardStatus.newCard && c.isDue(now)) {
+        byDeck.putIfAbsent(c.deckId, () => []).add(c);
+      }
+    }
+
+    // Order decks from weakest BKT mastery to strongest
+    final orderedDeckIds = byDeck.keys.toList()
+      ..sort((a, b) => masteryForSystem(a).compareTo(masteryForSystem(b)));
+
+    final selectedNew = <Flashcard>[];
+    var round = 0;
+    while (selectedNew.length < _maxNewCardsPerDay) {
+      var addedInRound = false;
+      for (final deckId in orderedDeckIds) {
+        final bucket = byDeck[deckId]!;
+        if (round < bucket.length) {
+          selectedNew.add(bucket[round]);
+          addedInRound = true;
+          if (selectedNew.length >= _maxNewCardsPerDay) break;
+        }
+      }
+      if (!addedInRound) break;
+      round++;
+    }
+
+    return [...reviews, ...selectedNew];
   }
 
   DeckStats statsForDeck(String deckId) {
