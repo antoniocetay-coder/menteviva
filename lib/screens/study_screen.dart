@@ -1,11 +1,14 @@
 import 'dart:io';
+import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_tts/flutter_tts.dart';
 import 'package:provider/provider.dart';
 
 import '../models/flashcard.dart';
 import '../providers/app_provider.dart';
 import '../services/bkt_engine.dart';
+import '../services/cloze_parser.dart';
 import '../services/fsrs_scheduler.dart';
 import '../theme/app_theme.dart';
 import '../widgets/cloze_text.dart';
@@ -36,13 +39,43 @@ class _StudyScreenState extends State<StudyScreen> {
   static const int _maxAgainRepeats = 3; // ARCE_USMLE rule
   static const int _maxHardRepeats = 1; // ARCE_USMLE rule
 
+  final AudioPlayer _audioPlayer = AudioPlayer();
+  final FlutterTts _tts = FlutterTts();
+
   late List<_SessionItem> _queue;
   int _totalInitial = 0;
   int _reviewedCount = 0;
   int _againCount = 0;
   bool _showAnswer = false;
+  bool _occluded = true;
+  bool _isPlayingAudio = false;
   bool _loaded = false;
   StudyConfidence _confidence = StudyConfidence.unsure;
+
+  @override
+  void initState() {
+    super.initState();
+    _initAudioAndTts();
+  }
+
+  Future<void> _initAudioAndTts() async {
+    try {
+      await _tts.setLanguage('en-US');
+      await _tts.setSpeechRate(0.48);
+    } catch (_) {}
+    _audioPlayer.onPlayerStateChanged.listen((state) {
+      if (mounted) {
+        setState(() => _isPlayingAudio = state == PlayerState.playing);
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _audioPlayer.dispose();
+    _tts.stop();
+    super.dispose();
+  }
 
   @override
   void didChangeDependencies() {
@@ -60,8 +93,49 @@ class _StudyScreenState extends State<StudyScreen> {
     }
   }
 
+  Future<void> _toggleAudio(String path) async {
+    try {
+      if (_isPlayingAudio) {
+        await _audioPlayer.stop();
+      } else {
+        await _audioPlayer.play(DeviceFileSource(path));
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Não foi possível reproduzir o áudio.')),
+        );
+      }
+    }
+  }
+
+  Future<void> _speakCard(Flashcard card) async {
+    try {
+      await _tts.stop();
+      final text = _showAnswer
+          ? (card.type == CardType.cloze
+              ? '${ClozeParser.toAnswerText(card.front)}. ${card.back}'
+              : card.back)
+          : (card.type == CardType.cloze
+              ? ClozeParser.toQuestionText(card.front)
+              : card.front);
+      if (text.trim().isNotEmpty) {
+        await _tts.speak(text);
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('TTS indisponível neste aparelho.')),
+        );
+      }
+    }
+  }
+
   Future<void> _rate(FsrsGrade grade) async {
     if (_queue.isEmpty) return;
+    await _audioPlayer.stop();
+    await _tts.stop();
+
     final item = _queue.removeAt(0);
     final updated = await context.read<AppProvider>().reviewCardFsrs(
           item.card,
@@ -88,6 +162,7 @@ class _StudyScreenState extends State<StudyScreen> {
       }
 
       _showAnswer = false;
+      _occluded = true;
       _confidence = StudyConfidence.unsure;
     });
   }
@@ -217,6 +292,11 @@ class _StudyScreenState extends State<StudyScreen> {
           ),
           title: Text(widget.title),
           actions: [
+            IconButton(
+              tooltip: 'Ouvir em inglês médico (TTS)',
+              onPressed: () => _speakCard(card),
+              icon: const Icon(Icons.volume_up_outlined),
+            ),
             TextButton(
               onPressed: _confirmEndSession,
               child: const Text('Encerrar'),
@@ -239,25 +319,24 @@ class _StudyScreenState extends State<StudyScreen> {
         ),
         body: SafeArea(
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 18),
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
             child: Column(
               children: [
                 // FSRS live telemetry bar
                 Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     _TelemetryPill(
                       label: 'R',
                       value: '${(telemetry.retrievability * 100).round()}%',
                       color: AppTheme.secondary,
                     ),
-                    const SizedBox(width: 8),
+                    const SizedBox(width: 6),
                     _TelemetryPill(
                       label: 'S',
                       value: '${telemetry.stability.toStringAsFixed(1)}d',
                       color: AppTheme.primary,
                     ),
-                    const SizedBox(width: 8),
+                    const SizedBox(width: 6),
                     _TelemetryPill(
                       label: 'D',
                       value: '${telemetry.difficulty.toStringAsFixed(1)}/10',
@@ -279,17 +358,27 @@ class _StudyScreenState extends State<StudyScreen> {
                   child: GestureDetector(
                     onTap: () {
                       if (!_showAnswer) {
-                        setState(() => _showAnswer = true);
+                        setState(() {
+                          _showAnswer = true;
+                          _occluded = false;
+                        });
                       }
                     },
                     child: AnimatedSwitcher(
                       duration: const Duration(milliseconds: 240),
                       child: _StudyCardFace(
-                        key: ValueKey('${card.id}_${_showAnswer}_${currentItem.sameSessionRepeats}'),
+                        key: ValueKey('${card.id}_${_showAnswer}_${_occluded}_$_isPlayingAudio'),
                         card: card,
                         deckName: deck?.name,
                         deckEmoji: deck?.emoji,
                         showAnswer: _showAnswer,
+                        occluded: _occluded,
+                        isPlayingAudio: _isPlayingAudio,
+                        onToggleAudio: card.audioPath != null
+                            ? () => _toggleAudio(card.audioPath!)
+                            : null,
+                        onToggleOcclusion: () =>
+                            setState(() => _occluded = !_occluded),
                         repeatBadge: currentItem.sameSessionRepeats > 0
                             ? 'Revisão ${currentItem.sameSessionRepeats}x na sessão'
                             : null,
@@ -299,7 +388,6 @@ class _StudyScreenState extends State<StudyScreen> {
                 ),
                 const SizedBox(height: 12),
                 if (!_showAnswer) ...[
-                  // Optional confidence selector feeding BKT
                   Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: StudyConfidence.values.map((c) {
@@ -330,7 +418,10 @@ class _StudyScreenState extends State<StudyScreen> {
                     width: double.infinity,
                     height: 54,
                     child: FilledButton.icon(
-                      onPressed: () => setState(() => _showAnswer = true),
+                      onPressed: () => setState(() {
+                        _showAnswer = true;
+                        _occluded = false;
+                      }),
                       icon: const Icon(Icons.visibility_rounded),
                       label: const Text('Mostrar resposta'),
                     ),
@@ -339,7 +430,7 @@ class _StudyScreenState extends State<StudyScreen> {
                   Column(
                     children: [
                       Text(
-                        'FSRS — Como foi sua lembrança? (Confiança: ${_confidence.label})',
+                        'FSRS — Confiança: ${_confidence.label}',
                         style: TextStyle(
                           fontSize: 11,
                           fontWeight: FontWeight.w600,
@@ -350,7 +441,6 @@ class _StudyScreenState extends State<StudyScreen> {
                       Row(
                         children: [
                           _FsrsButton(
-                            grade: FsrsGrade.again,
                             label: 'Again',
                             sublabel: preview.ratings[FsrsGrade.again]!.intervalDisplay,
                             color: AppTheme.accentCoral,
@@ -358,7 +448,6 @@ class _StudyScreenState extends State<StudyScreen> {
                           ),
                           const SizedBox(width: 8),
                           _FsrsButton(
-                            grade: FsrsGrade.hard,
                             label: 'Hard',
                             sublabel: preview.ratings[FsrsGrade.hard]!.intervalDisplay,
                             color: AppTheme.accentAmber,
@@ -366,7 +455,6 @@ class _StudyScreenState extends State<StudyScreen> {
                           ),
                           const SizedBox(width: 8),
                           _FsrsButton(
-                            grade: FsrsGrade.good,
                             label: 'Good',
                             sublabel: preview.ratings[FsrsGrade.good]!.intervalDisplay,
                             color: AppTheme.primary,
@@ -374,7 +462,6 @@ class _StudyScreenState extends State<StudyScreen> {
                           ),
                           const SizedBox(width: 8),
                           _FsrsButton(
-                            grade: FsrsGrade.easy,
                             label: 'Easy',
                             sublabel: preview.ratings[FsrsGrade.easy]!.intervalDisplay,
                             color: AppTheme.secondary,
@@ -429,6 +516,10 @@ class _StudyCardFace extends StatelessWidget {
   final String? deckName;
   final String? deckEmoji;
   final bool showAnswer;
+  final bool occluded;
+  final bool isPlayingAudio;
+  final VoidCallback? onToggleAudio;
+  final VoidCallback onToggleOcclusion;
   final String? repeatBadge;
 
   const _StudyCardFace({
@@ -437,12 +528,19 @@ class _StudyCardFace extends StatelessWidget {
     this.deckName,
     this.deckEmoji,
     required this.showAnswer,
+    required this.occluded,
+    required this.isPlayingAudio,
+    this.onToggleAudio,
+    required this.onToggleOcclusion,
     this.repeatBadge,
   });
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final hasImage =
+        card.imagePath != null && !kIsWeb && File(card.imagePath!).existsSync();
+
     return Card(
       child: Container(
         width: double.infinity,
@@ -495,21 +593,66 @@ class _StudyCardFace extends StatelessWidget {
                     ),
                 ],
               ),
-              const SizedBox(height: 28),
-              if (card.imagePath != null &&
-                  !kIsWeb &&
-                  File(card.imagePath!).existsSync())
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 16),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(14),
-                    child: Image.file(
-                      File(card.imagePath!),
-                      height: 165,
-                      fit: BoxFit.cover,
-                    ),
+              const SizedBox(height: 22),
+
+              // Inline audio player
+              if (card.audioPath != null && onToggleAudio != null) ...[
+                FilledButton.tonalIcon(
+                  onPressed: onToggleAudio,
+                  icon: Icon(
+                    isPlayingAudio ? Icons.stop_rounded : Icons.play_arrow_rounded,
+                  ),
+                  label: Text(
+                    isPlayingAudio ? 'Parar áudio clínico' : 'Ouvir áudio anexado',
                   ),
                 ),
+                const SizedBox(height: 14),
+              ],
+
+              // Pinch-to-zoom image + simple Image Occlusion toggle
+              if (hasImage) ...[
+                Stack(
+                  alignment: Alignment.bottomCenter,
+                  children: [
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(14),
+                      child: InteractiveViewer(
+                        maxScale: 4.0,
+                        child: Image.file(
+                          File(card.imagePath!),
+                          height: 185,
+                          fit: BoxFit.contain,
+                        ),
+                      ),
+                    ),
+                    if (occluded && !showAnswer)
+                      GestureDetector(
+                        onTap: onToggleOcclusion,
+                        child: Container(
+                          width: double.infinity,
+                          height: 46,
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.78),
+                            borderRadius: const BorderRadius.vertical(
+                              bottom: Radius.circular(14),
+                            ),
+                          ),
+                          alignment: Alignment.center,
+                          child: const Text(
+                            'Legenda oculta (Image Occlusion) — toque p/ revelar',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+              ],
+
               if (card.type == CardType.cloze)
                 ClozeText(
                   text: card.front,
@@ -532,9 +675,9 @@ class _StudyCardFace extends StatelessWidget {
                 const SizedBox(height: 22),
                 Divider(color: theme.dividerColor.withValues(alpha: 0.5)),
                 const SizedBox(height: 18),
-                Text(
-                  card.type == CardType.cloze ? 'PEARL / EXPLICAÇÃO' : 'RESPOSTA',
-                  style: const TextStyle(
+                const Text(
+                  'PEARL / EXPLICAÇÃO',
+                  style: TextStyle(
                     fontSize: 11,
                     letterSpacing: 1.1,
                     fontWeight: FontWeight.w700,
@@ -552,9 +695,10 @@ class _StudyCardFace extends StatelessWidget {
                 ),
               ],
               if (!showAnswer) ...[
-                const SizedBox(height: 30),
+                const SizedBox(height: 28),
                 Text(
-                  'Toque no card para revelar',
+                  'Toque no card para revelar • Use o ícone de áudio p/ TTS',
+                  textAlign: TextAlign.center,
                   style: TextStyle(
                     fontSize: 12,
                     color: theme.colorScheme.onSurfaceVariant,
@@ -570,14 +714,12 @@ class _StudyCardFace extends StatelessWidget {
 }
 
 class _FsrsButton extends StatelessWidget {
-  final FsrsGrade grade;
   final String label;
   final String sublabel;
   final Color color;
   final VoidCallback onTap;
 
   const _FsrsButton({
-    required this.grade,
     required this.label,
     required this.sublabel,
     required this.color,
@@ -594,7 +736,7 @@ class _FsrsButton extends StatelessWidget {
           borderRadius: BorderRadius.circular(14),
           onTap: onTap,
           child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 4),
+            padding: const EdgeInsets.symmetric(vertical: 13, horizontal: 4),
             child: Column(
               children: [
                 Text(

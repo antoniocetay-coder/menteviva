@@ -5,18 +5,38 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite/sqflite.dart';
 
 import '../models/deck.dart';
+import '../models/discrimination_drill.dart';
 import '../models/flashcard.dart';
+import '../models/mnemonic.dart';
+import '../models/question.dart';
 import '../models/review_log.dart';
 import 'seed_data.dart';
 
+class BackupValidationResult {
+  final bool valid;
+  final String? error;
+  final List<Deck> decks;
+  final List<Flashcard> cards;
+
+  const BackupValidationResult({
+    required this.valid,
+    this.error,
+    this.decks = const [],
+    this.cards = const [],
+  });
+}
+
 class StorageService {
   static const _dbName = 'arce_usmle.db';
-  static const _dbVersion = 2;
+  static const _dbVersion = 3;
 
-  static const _webDecksKey = 'arce_web_decks_v2';
-  static const _webCardsKey = 'arce_web_cards_v2';
-  static const _webLogsKey = 'arce_web_logs_v2';
-  static const _webMasteryKey = 'arce_web_mastery_v2';
+  static const _webDecksKey = 'arce_web_decks_v3';
+  static const _webCardsKey = 'arce_web_cards_v3';
+  static const _webLogsKey = 'arce_web_logs_v3';
+  static const _webMasteryKey = 'arce_web_mastery_v3';
+  static const _webQuestionsKey = 'arce_web_questions_v3';
+  static const _webDrillsKey = 'arce_web_drills_v3';
+  static const _webMnemonicsKey = 'arce_web_mnemonics_v3';
 
   Database? _db;
   SharedPreferences? _prefs;
@@ -26,10 +46,26 @@ class StorageService {
 
     if (kIsWeb) {
       if (!_prefs!.containsKey(_webDecksKey)) {
-        final decks = SeedData.initialDecks();
-        final cards = SeedData.initialCards();
-        await _saveWebList(_webDecksKey, decks.map((e) => e.toMap()).toList());
-        await _saveWebList(_webCardsKey, cards.map((e) => e.toMap()).toList());
+        await _saveWebList(
+          _webDecksKey,
+          SeedData.initialDecks().map((e) => e.toMap()).toList(),
+        );
+        await _saveWebList(
+          _webCardsKey,
+          SeedData.initialCards().map((e) => e.toMap()).toList(),
+        );
+        await _saveWebList(
+          _webQuestionsKey,
+          SeedData.initialQuestions().map((e) => e.toMap()).toList(),
+        );
+        await _saveWebList(
+          _webDrillsKey,
+          SeedData.initialDrills().map((e) => e.toMap()).toList(),
+        );
+        await _saveWebList(
+          _webMnemonicsKey,
+          SeedData.initialMnemonics().map((e) => e.toMap()).toList(),
+        );
         await _saveWebList(_webLogsKey, []);
       }
       return;
@@ -42,108 +78,124 @@ class StorageService {
       fullPath,
       version: _dbVersion,
       onCreate: (db, version) async {
-        await db.execute('''
-          CREATE TABLE decks (
-            id TEXT PRIMARY KEY,
-            name TEXT NOT NULL,
-            description TEXT,
-            emoji TEXT,
-            colorValue INTEGER,
-            tags TEXT,
-            createdAt TEXT NOT NULL
-          )
-        ''');
+        await db.transaction((txn) async {
+          await txn.execute('''
+            CREATE TABLE decks (
+              id TEXT PRIMARY KEY,
+              name TEXT NOT NULL,
+              description TEXT,
+              emoji TEXT,
+              colorValue INTEGER,
+              tags TEXT,
+              createdAt TEXT NOT NULL
+            )
+          ''');
 
-        await db.execute('''
-          CREATE TABLE flashcards (
-            id TEXT PRIMARY KEY,
-            deckId TEXT NOT NULL,
-            type TEXT NOT NULL,
-            front TEXT NOT NULL,
-            back TEXT,
-            tags TEXT,
-            imagePath TEXT,
-            audioPath TEXT,
-            easeFactor REAL NOT NULL,
-            stability REAL NOT NULL DEFAULT 1.0,
-            difficulty REAL NOT NULL DEFAULT 5.0,
-            fsrsState INTEGER NOT NULL DEFAULT 0,
-            intervalDays INTEGER NOT NULL,
-            repetitions INTEGER NOT NULL,
-            lapses INTEGER NOT NULL,
-            dueDate TEXT NOT NULL,
-            status TEXT NOT NULL,
-            createdAt TEXT NOT NULL,
-            lastReviewedAt TEXT,
-            FOREIGN KEY (deckId) REFERENCES decks (id) ON DELETE CASCADE
-          )
-        ''');
+          await txn.execute('''
+            CREATE TABLE flashcards (
+              id TEXT PRIMARY KEY,
+              deckId TEXT NOT NULL,
+              type TEXT NOT NULL,
+              front TEXT NOT NULL,
+              back TEXT,
+              tags TEXT,
+              imagePath TEXT,
+              audioPath TEXT,
+              easeFactor REAL NOT NULL,
+              stability REAL NOT NULL DEFAULT 1.0,
+              difficulty REAL NOT NULL DEFAULT 5.0,
+              fsrsState INTEGER NOT NULL DEFAULT 0,
+              intervalDays INTEGER NOT NULL,
+              repetitions INTEGER NOT NULL,
+              lapses INTEGER NOT NULL,
+              dueDate TEXT NOT NULL,
+              status TEXT NOT NULL,
+              createdAt TEXT NOT NULL,
+              lastReviewedAt TEXT,
+              FOREIGN KEY (deckId) REFERENCES decks (id) ON DELETE CASCADE
+            )
+          ''');
 
-        await db.execute('''
-          CREATE TABLE review_logs (
-            id TEXT PRIMARY KEY,
-            cardId TEXT NOT NULL,
-            deckId TEXT NOT NULL,
-            rating INTEGER NOT NULL,
-            intervalAfterDays INTEGER NOT NULL,
-            reviewedAt TEXT NOT NULL
-          )
-        ''');
+          await txn.execute('''
+            CREATE TABLE review_logs (
+              id TEXT PRIMARY KEY,
+              cardId TEXT NOT NULL,
+              deckId TEXT NOT NULL,
+              rating INTEGER NOT NULL,
+              intervalAfterDays INTEGER NOT NULL,
+              reviewedAt TEXT NOT NULL
+            )
+          ''');
 
-        await db.execute('''
-          CREATE TABLE system_mastery (
-            systemId TEXT PRIMARY KEY,
-            probability REAL NOT NULL
-          )
-        ''');
-
-        await db.execute('''
-          CREATE TABLE schema_migrations (
-            version INTEGER PRIMARY KEY,
-            appliedAt TEXT NOT NULL
-          )
-        ''');
-
-        await db.execute('CREATE INDEX idx_cards_deck ON flashcards(deckId)');
-        await db.execute('CREATE INDEX idx_cards_due ON flashcards(dueDate)');
-        await db.execute('CREATE INDEX idx_logs_date ON review_logs(reviewedAt)');
-
-        await db.insert('schema_migrations', {
-          'version': _dbVersion,
-          'appliedAt': DateTime.now().toIso8601String(),
-        });
-
-        for (final deck in SeedData.initialDecks()) {
-          await db.insert('decks', deck.toMap());
-        }
-        for (final card in SeedData.initialCards()) {
-          await db.insert('flashcards', card.toMap());
-        }
-      },
-      onUpgrade: (db, oldVersion, newVersion) async {
-        // Additive migration following ARCE_USMLE convention (never recreate data)
-        if (oldVersion < 2) {
-          await _safeAddColumn(db, 'flashcards', 'stability REAL NOT NULL DEFAULT 1.0');
-          await _safeAddColumn(db, 'flashcards', 'difficulty REAL NOT NULL DEFAULT 5.0');
-          await _safeAddColumn(db, 'flashcards', 'fsrsState INTEGER NOT NULL DEFAULT 0');
-          await db.execute('''
-            CREATE TABLE IF NOT EXISTS system_mastery (
+          await txn.execute('''
+            CREATE TABLE system_mastery (
               systemId TEXT PRIMARY KEY,
               probability REAL NOT NULL
             )
           ''');
-          await db.execute('''
-            CREATE TABLE IF NOT EXISTS schema_migrations (
+
+          await _createV3Tables(txn);
+
+          await txn.execute('''
+            CREATE TABLE schema_migrations (
               version INTEGER PRIMARY KEY,
               appliedAt TEXT NOT NULL
             )
           ''');
-          await db.insert(
-            'schema_migrations',
-            {'version': 2, 'appliedAt': DateTime.now().toIso8601String()},
-            conflictAlgorithm: ConflictAlgorithm.ignore,
-          );
-        }
+
+          await txn.execute('CREATE INDEX idx_cards_deck ON flashcards(deckId)');
+          await txn.execute('CREATE INDEX idx_cards_due ON flashcards(dueDate)');
+          await txn.execute('CREATE INDEX idx_logs_date ON review_logs(reviewedAt)');
+
+          await txn.insert('schema_migrations', {
+            'version': _dbVersion,
+            'appliedAt': DateTime.now().toUtc().toIso8601String(),
+          });
+
+          for (final deck in SeedData.initialDecks()) {
+            await txn.insert('decks', deck.toMap());
+          }
+          for (final card in SeedData.initialCards()) {
+            await txn.insert('flashcards', card.toMap());
+          }
+          await _seedV3Content(txn);
+        });
+      },
+      onUpgrade: (db, oldVersion, newVersion) async {
+        // Atomic additive migration (never drops existing user data)
+        await db.transaction((txn) async {
+          if (oldVersion < 2) {
+            await _safeAddColumn(txn, 'flashcards', 'stability REAL NOT NULL DEFAULT 1.0');
+            await _safeAddColumn(txn, 'flashcards', 'difficulty REAL NOT NULL DEFAULT 5.0');
+            await _safeAddColumn(txn, 'flashcards', 'fsrsState INTEGER NOT NULL DEFAULT 0');
+            await txn.execute('''
+              CREATE TABLE IF NOT EXISTS system_mastery (
+                systemId TEXT PRIMARY KEY,
+                probability REAL NOT NULL
+              )
+            ''');
+            await txn.execute('''
+              CREATE TABLE IF NOT EXISTS schema_migrations (
+                version INTEGER PRIMARY KEY,
+                appliedAt TEXT NOT NULL
+              )
+            ''');
+            await txn.insert(
+              'schema_migrations',
+              {'version': 2, 'appliedAt': DateTime.now().toUtc().toIso8601String()},
+              conflictAlgorithm: ConflictAlgorithm.ignore,
+            );
+          }
+          if (oldVersion < 3) {
+            await _createV3Tables(txn);
+            await _seedV3Content(txn);
+            await txn.insert(
+              'schema_migrations',
+              {'version': 3, 'appliedAt': DateTime.now().toUtc().toIso8601String()},
+              conflictAlgorithm: ConflictAlgorithm.ignore,
+            );
+          }
+        });
       },
       onConfigure: (db) async {
         await db.execute('PRAGMA foreign_keys = ON');
@@ -151,7 +203,65 @@ class StorageService {
     );
   }
 
-  Future<void> _safeAddColumn(Database db, String table, String columnDef) async {
+  Future<void> _createV3Tables(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS questions (
+        id TEXT PRIMARY KEY,
+        systemId TEXT NOT NULL,
+        concept TEXT,
+        vignette TEXT NOT NULL,
+        optionsJson TEXT NOT NULL,
+        correctIndex INTEGER NOT NULL,
+        explanation TEXT,
+        difficulty TEXT NOT NULL,
+        isIsomorphic INTEGER NOT NULL DEFAULT 0,
+        createdAt TEXT NOT NULL
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS discrimination_drills (
+        id TEXT PRIMARY KEY,
+        systemId TEXT NOT NULL,
+        conceptA TEXT NOT NULL,
+        conceptB TEXT NOT NULL,
+        promptClue TEXT NOT NULL,
+        correctConcept TEXT NOT NULL,
+        pivotExplanation TEXT NOT NULL
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS mnemonics (
+        id TEXT PRIMARY KEY,
+        systemId TEXT NOT NULL,
+        title TEXT NOT NULL,
+        content TEXT NOT NULL,
+        concept TEXT,
+        tags TEXT
+      )
+    ''');
+  }
+
+  Future<void> _seedV3Content(DatabaseExecutor db) async {
+    for (final q in SeedData.initialQuestions()) {
+      await db.insert('questions', q.toMap(), conflictAlgorithm: ConflictAlgorithm.ignore);
+    }
+    for (final d in SeedData.initialDrills()) {
+      await db.insert(
+        'discrimination_drills',
+        d.toMap(),
+        conflictAlgorithm: ConflictAlgorithm.ignore,
+      );
+    }
+    for (final m in SeedData.initialMnemonics()) {
+      await db.insert('mnemonics', m.toMap(), conflictAlgorithm: ConflictAlgorithm.ignore);
+    }
+  }
+
+  Future<void> _safeAddColumn(
+    DatabaseExecutor db,
+    String table,
+    String columnDef,
+  ) async {
     try {
       await db.execute('ALTER TABLE $table ADD COLUMN $columnDef');
     } catch (_) {
@@ -162,27 +272,20 @@ class StorageService {
   SharedPreferences get prefs => _prefs!;
 
   Future<List<Deck>> loadDecks() async {
-    if (kIsWeb) {
-      final list = _loadWebList(_webDecksKey);
-      return list.map(Deck.fromMap).toList();
-    }
+    if (kIsWeb) return _loadWebList(_webDecksKey).map(Deck.fromMap).toList();
     final rows = await _db!.query('decks', orderBy: 'createdAt DESC');
     return rows.map(Deck.fromMap).toList();
   }
 
   Future<void> upsertDeck(Deck deck) async {
     if (kIsWeb) {
-      final list = _loadWebList(_webDecksKey);
-      list.removeWhere((e) => e['id'] == deck.id);
-      list.insert(0, deck.toMap());
+      final list = _loadWebList(_webDecksKey)
+        ..removeWhere((e) => e['id'] == deck.id)
+        ..insert(0, deck.toMap());
       await _saveWebList(_webDecksKey, list);
       return;
     }
-    await _db!.insert(
-      'decks',
-      deck.toMap(),
-      conflictAlgorithm: ConflictAlgorithm.replace,
-    );
+    await _db!.insert('decks', deck.toMap(), conflictAlgorithm: ConflictAlgorithm.replace);
   }
 
   Future<void> deleteDeck(String deckId) async {
@@ -200,19 +303,34 @@ class StorageService {
   }
 
   Future<List<Flashcard>> loadCards() async {
-    if (kIsWeb) {
-      final list = _loadWebList(_webCardsKey);
-      return list.map(Flashcard.fromMap).toList();
-    }
+    if (kIsWeb) return _loadWebList(_webCardsKey).map(Flashcard.fromMap).toList();
     final rows = await _db!.query('flashcards', orderBy: 'createdAt DESC');
+    return rows.map(Flashcard.fromMap).toList();
+  }
+
+  Future<List<Flashcard>> loadCardsForDeck(String deckId, {int? limit, int? offset}) async {
+    if (kIsWeb) {
+      return _loadWebList(_webCardsKey)
+          .where((e) => e['deckId'] == deckId)
+          .map(Flashcard.fromMap)
+          .toList();
+    }
+    final rows = await _db!.query(
+      'flashcards',
+      where: 'deckId = ?',
+      whereArgs: [deckId],
+      orderBy: 'createdAt DESC',
+      limit: limit,
+      offset: offset,
+    );
     return rows.map(Flashcard.fromMap).toList();
   }
 
   Future<void> upsertCard(Flashcard card) async {
     if (kIsWeb) {
-      final list = _loadWebList(_webCardsKey);
-      list.removeWhere((e) => e['id'] == card.id);
-      list.insert(0, card.toMap());
+      final list = _loadWebList(_webCardsKey)
+        ..removeWhere((e) => e['id'] == card.id)
+        ..insert(0, card.toMap());
       await _saveWebList(_webCardsKey, list);
       return;
     }
@@ -236,11 +354,7 @@ class StorageService {
     }
     final batch = _db!.batch();
     for (final card in cards) {
-      batch.insert(
-        'flashcards',
-        card.toMap(),
-        conflictAlgorithm: ConflictAlgorithm.replace,
-      );
+      batch.insert('flashcards', card.toMap(), conflictAlgorithm: ConflictAlgorithm.replace);
     }
     await batch.commit(noResult: true);
   }
@@ -254,19 +368,15 @@ class StorageService {
     await _db!.delete('flashcards', where: 'id = ?', whereArgs: [cardId]);
   }
 
-  Future<List<ReviewLog>> loadReviewLogs() async {
-    if (kIsWeb) {
-      final list = _loadWebList(_webLogsKey);
-      return list.map(ReviewLog.fromMap).toList();
-    }
-    final rows = await _db!.query('review_logs', orderBy: 'reviewedAt DESC');
+  Future<List<ReviewLog>> loadReviewLogs({int limit = 2000}) async {
+    if (kIsWeb) return _loadWebList(_webLogsKey).map(ReviewLog.fromMap).toList();
+    final rows = await _db!.query('review_logs', orderBy: 'reviewedAt DESC', limit: limit);
     return rows.map(ReviewLog.fromMap).toList();
   }
 
   Future<void> insertReviewLog(ReviewLog log) async {
     if (kIsWeb) {
-      final list = _loadWebList(_webLogsKey);
-      list.insert(0, log.toMap());
+      final list = _loadWebList(_webLogsKey)..insert(0, log.toMap());
       await _saveWebList(_webLogsKey, list);
       return;
     }
@@ -301,6 +411,105 @@ class StorageService {
     );
   }
 
+  Future<List<UsmleQuestion>> loadQuestions() async {
+    if (kIsWeb) return _loadWebList(_webQuestionsKey).map(UsmleQuestion.fromMap).toList();
+    final rows = await _db!.query('questions', orderBy: 'createdAt DESC');
+    return rows.map(UsmleQuestion.fromMap).toList();
+  }
+
+  Future<void> upsertQuestion(UsmleQuestion q) async {
+    if (kIsWeb) {
+      final list = _loadWebList(_webQuestionsKey)
+        ..removeWhere((e) => e['id'] == q.id)
+        ..insert(0, q.toMap());
+      await _saveWebList(_webQuestionsKey, list);
+      return;
+    }
+    await _db!.insert('questions', q.toMap(), conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+
+  Future<List<DiscriminationDrill>> loadDrills() async {
+    if (kIsWeb) return _loadWebList(_webDrillsKey).map(DiscriminationDrill.fromMap).toList();
+    final rows = await _db!.query('discrimination_drills');
+    return rows.map(DiscriminationDrill.fromMap).toList();
+  }
+
+  Future<List<MnemonicEntry>> loadMnemonics() async {
+    if (kIsWeb) return _loadWebList(_webMnemonicsKey).map(MnemonicEntry.fromMap).toList();
+    final rows = await _db!.query('mnemonics');
+    return rows.map(MnemonicEntry.fromMap).toList();
+  }
+
+  Future<void> upsertMnemonic(MnemonicEntry entry) async {
+    if (kIsWeb) {
+      final list = _loadWebList(_webMnemonicsKey)
+        ..removeWhere((e) => e['id'] == entry.id)
+        ..insert(0, entry.toMap());
+      await _saveWebList(_webMnemonicsKey, list);
+      return;
+    }
+    await _db!.insert('mnemonics', entry.toMap(), conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+
+  /// Strict schema validator to prevent crashes from malformed backup JSON.
+  static BackupValidationResult validateBackupJson(String jsonString) {
+    if (jsonString.trim().isEmpty) {
+      return const BackupValidationResult(valid: false, error: 'JSON vazio.');
+    }
+    try {
+      final decoded = jsonDecode(jsonString);
+      if (decoded is! Map<String, dynamic>) {
+        return const BackupValidationResult(
+          valid: false,
+          error: 'Formato inválido: objeto JSON esperado na raiz.',
+        );
+      }
+
+      final rawDecks = decoded['decks'];
+      final rawCards = decoded['flashcards'];
+      if (rawDecks is! List || rawCards is! List) {
+        return const BackupValidationResult(
+          valid: false,
+          error: 'Backup precisa conter as listas "decks" e "flashcards".',
+        );
+      }
+
+      final decks = <Deck>[];
+      for (final item in rawDecks) {
+        if (item is! Map) {
+          return const BackupValidationResult(valid: false, error: 'Deck inválido no JSON.');
+        }
+        final map = Map<String, dynamic>.from(item);
+        if (map['id'] is! String || map['name'] is! String) {
+          return const BackupValidationResult(
+            valid: false,
+            error: 'Deck sem "id" ou "name" válidos.',
+          );
+        }
+        decks.add(Deck.fromMap(map));
+      }
+
+      final cards = <Flashcard>[];
+      for (final item in rawCards) {
+        if (item is! Map) {
+          return const BackupValidationResult(valid: false, error: 'Card inválido no JSON.');
+        }
+        final map = Map<String, dynamic>.from(item);
+        if (map['id'] is! String || map['deckId'] is! String || map['front'] is! String) {
+          return const BackupValidationResult(
+            valid: false,
+            error: 'Flashcard sem "id", "deckId" ou "front" válidos.',
+          );
+        }
+        cards.add(Flashcard.fromMap(map));
+      }
+
+      return BackupValidationResult(valid: true, decks: decks, cards: cards);
+    } catch (e) {
+      return BackupValidationResult(valid: false, error: 'JSON inválido: $e');
+    }
+  }
+
   Future<String> exportBackupJson() async {
     final decks = await loadDecks();
     final cards = await loadCards();
@@ -308,8 +517,8 @@ class StorageService {
     final mastery = await loadSystemMastery();
     return const JsonEncoder.withIndent('  ').convert({
       'app': 'ARC-e USMLE',
-      'version': 2,
-      'exportedAt': DateTime.now().toIso8601String(),
+      'version': _dbVersion,
+      'exportedAt': DateTime.now().toUtc().toIso8601String(),
       'decks': decks.map((e) => e.toMap()).toList(),
       'flashcards': cards.map((e) => e.toMap()).toList(),
       'reviewLogs': logs.map((e) => e.toMap()).toList(),
@@ -318,19 +527,15 @@ class StorageService {
   }
 
   Future<int> importBackupJson(String jsonString) async {
-    final decoded = jsonDecode(jsonString) as Map<String, dynamic>;
-    final decks = (decoded['decks'] as List<dynamic>? ?? [])
-        .map((e) => Deck.fromMap(Map<String, dynamic>.from(e as Map)))
-        .toList();
-    final cards = (decoded['flashcards'] as List<dynamic>? ?? [])
-        .map((e) => Flashcard.fromMap(Map<String, dynamic>.from(e as Map)))
-        .toList();
-
-    for (final deck in decks) {
+    final validation = validateBackupJson(jsonString);
+    if (!validation.valid) {
+      throw FormatException(validation.error ?? 'Backup inválido.');
+    }
+    for (final deck in validation.decks) {
       await upsertDeck(deck);
     }
-    await insertCardsBatch(cards);
-    return cards.length;
+    await insertCardsBatch(validation.cards);
+    return validation.cards.length;
   }
 
   List<Map<String, dynamic>> _loadWebList(String key) {

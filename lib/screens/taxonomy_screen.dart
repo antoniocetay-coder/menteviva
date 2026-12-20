@@ -21,6 +21,7 @@ class _TaxonomyScreenState extends State<TaxonomyScreen> {
     final provider = context.watch<AppProvider>();
     final theme = Theme.of(context);
     final systems = provider.taxonomy.systems;
+    final priority = provider.priorityConcepts;
 
     final totalConcepts =
         systems.fold<int>(0, (sum, s) => sum + s.totalConcepts);
@@ -37,9 +38,7 @@ class _TaxonomyScreenState extends State<TaxonomyScreen> {
     }).toList();
 
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Taxonomia USMLE'),
-      ),
+      appBar: AppBar(title: const Text('Taxonomia & Ontologia')),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 36),
         children: [
@@ -65,7 +64,7 @@ class _TaxonomyScreenState extends State<TaxonomyScreen> {
                         ),
                       ),
                       Text(
-                        'Importado do seu ARCE_USMLE com ${provider.taxonomy.prerequisites.length} mapas de pré-requisitos.',
+                        '${provider.taxonomy.prerequisites.length} grafos de pré-requisitos com difusão BKT.',
                         style: theme.textTheme.bodySmall?.copyWith(
                           color: theme.colorScheme.onSurfaceVariant,
                         ),
@@ -76,6 +75,44 @@ class _TaxonomyScreenState extends State<TaxonomyScreen> {
               ],
             ),
           ),
+
+          // Priority concepts from Ontology Diffusion Engine
+          if (priority.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            Text(
+              'Foco recomendado (Difusão de Pré-requisitos)',
+              style: theme.textTheme.titleSmall?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 8),
+            SizedBox(
+              height: 36,
+              child: ListView(
+                scrollDirection: Axis.horizontal,
+                children: priority.map((item) {
+                  final heatPct = (item.heat * 100).round();
+                  final color = item.heat >= 0.7
+                      ? AppTheme.accentCoral
+                      : AppTheme.accentAmber;
+                  return Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: ActionChip(
+                      avatar: Icon(Icons.local_fire_department_rounded,
+                          size: 14, color: color),
+                      label: Text(
+                        '${item.concept} ($heatPct%)',
+                        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+                      ),
+                      onPressed: () =>
+                          _showConceptSheet(context, item.concept, item.prerequisites),
+                    ),
+                  );
+                }).toList(),
+              ),
+            ),
+          ],
+
           const SizedBox(height: 12),
           TextField(
             onChanged: (v) => setState(() => _search = v.trim()),
@@ -88,6 +125,7 @@ class _TaxonomyScreenState extends State<TaxonomyScreen> {
           ...filtered.map((sys) {
             final accent = Color(sys.colorValue);
             final hasDeck = provider.deckById(sys.key) != null;
+            final mastery = provider.masteryForSystem(sys.key);
             return Padding(
               padding: const EdgeInsets.only(bottom: 10),
               child: Card(
@@ -107,9 +145,24 @@ class _TaxonomyScreenState extends State<TaxonomyScreen> {
                     sys.displayName,
                     style: const TextStyle(fontWeight: FontWeight.w700),
                   ),
-                  subtitle: Text(
-                    '${sys.subgroups.length} subgrupos • ${sys.totalConcepts} conceitos',
-                    style: const TextStyle(fontSize: 12),
+                  subtitle: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '${sys.totalConcepts} conceitos • BKT ${(mastery * 100).round()}%',
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                      const SizedBox(height: 4),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(4),
+                        child: LinearProgressIndicator(
+                          value: mastery,
+                          minHeight: 4,
+                          backgroundColor: accent.withValues(alpha: 0.12),
+                          valueColor: AlwaysStoppedAnimation(accent),
+                        ),
+                      ),
+                    ],
                   ),
                   trailing: TextButton(
                     onPressed: () async {

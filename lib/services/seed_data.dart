@@ -1,9 +1,13 @@
 import '../models/deck.dart';
+import '../models/discrimination_drill.dart';
 import '../models/flashcard.dart';
+import '../models/mnemonic.dart';
+import '../models/question.dart';
+import '../services/bkt_engine.dart';
 
 class SeedData {
   static List<Deck> initialDecks() {
-    final now = DateTime.now();
+    final now = DateTime.now().toUtc();
     return [
       Deck(
         id: 'Cardiovascular',
@@ -54,7 +58,7 @@ class SeedData {
   }
 
   static List<Flashcard> initialCards() {
-    final now = DateTime.now();
+    final now = DateTime.now().toUtc();
     final past = now.subtract(const Duration(hours: 2));
 
     return [
@@ -147,6 +151,193 @@ class SeedData {
         tags: const ['stroke', 'brainstem', 'high-yield'],
         dueDate: past,
         createdAt: now.subtract(const Duration(days: 2)),
+      ),
+    ];
+  }
+
+  static List<UsmleQuestion> initialQuestions() {
+    final now = DateTime.now().toUtc();
+    return [
+      UsmleQuestion(
+        id: 'q_cardio_1',
+        systemId: 'Cardiovascular',
+        concept: 'Cardiac Tamponade',
+        vignette:
+            'A 62-year-old man presents 6 days after an anterior wall STEMI with sudden hypotension (76/48 mmHg), jugular venous distension, and muffled heart sounds. Inspiratory systolic blood pressure drops by 18 mmHg. What is the underlying mechanism of his hypotension?',
+        options: const [
+          'Severe mitral regurgitation from papillary muscle rupture',
+          'Impaired ventricular filling due to hemopericardium',
+          'Left-to-right shunt across interventricular septum',
+          'Acute complete heart block from AV nodal ischemia',
+          'Autoimmune fibrinous pericarditis',
+        ],
+        correctIndex: 1,
+        explanation:
+            'Beck triad (hypotension, JVD, muffled heart sounds) + pulsus paradoxus (>10 mmHg drop) 5–10 days post-MI points to ventricular free wall rupture causing hemopericardium and cardiac tamponade → impaired diastolic ventricular filling.',
+        difficulty: ItemDifficulty.medium,
+        createdAt: now,
+      ),
+      UsmleQuestion(
+        id: 'q_renal_1',
+        systemId: 'Renal',
+        concept: 'Prerenal Azotemia vs ATN',
+        vignette:
+            'A 70-year-old woman with sepsis develops oliguria. Labs show BUN 44 mg/dL, Cr 2.6 mg/dL, urine sodium 54 mEq/L, FENa 3.2%, and muddy brown granular casts on urinalysis. Which diagnosis is most likely?',
+        options: const [
+          'Prerenal azotemia',
+          'Acute tubular necrosis (ATN)',
+          'Acute interstitial nephritis (AIN)',
+          'Minimal change disease',
+          'Postrenal obstruction',
+        ],
+        correctIndex: 1,
+        explanation:
+            'FENa > 2%, UNa > 40 mEq/L, BUN:Cr < 15:1, and muddy brown granular casts are hallmark findings of intrinsic tubular injury (ATN).',
+        difficulty: ItemDifficulty.medium,
+        createdAt: now,
+      ),
+      UsmleQuestion(
+        id: 'q_micro_1',
+        systemId: 'Microbiology',
+        concept: 'MRSA',
+        vignette:
+            'A hospitalized patient develops bacteremia with a gram-positive coccus in clusters that is catalase-positive and coagulase-positive. It is resistant to oxacillin. Which antibiotic should be AVOIDED if this patient also has ventilator-associated pneumonia?',
+        options: const [
+          'Vancomycin',
+          'Linezolid',
+          'Daptomycin',
+          'Ceftaroline',
+          'Trimethoprim-sulfamethoxazole',
+        ],
+        correctIndex: 2,
+        explanation:
+            'Daptomycin is inactivated by pulmonary surfactant and must NEVER be used to treat MRSA pneumonia (use vancomycin or linezolid instead).',
+        difficulty: ItemDifficulty.hard,
+        createdAt: now,
+      ),
+      UsmleQuestion(
+        id: 'q_neuro_1',
+        systemId: 'Neurology',
+        concept: 'Lateral Medullary Syndrome',
+        vignette:
+            'A 58-year-old man has acute vertigo, dysphagia, hoarseness, ipsilateral ptosis/miosis, ipsilateral loss of facial pain/temperature sensation, and contralateral loss of body pain/temperature sensation. Which artery is occluded?',
+        options: const [
+          'Anterior spinal artery (ASA)',
+          'Posterior inferior cerebellar artery (PICA)',
+          'Anterior inferior cerebellar artery (AICA)',
+          'Superior cerebellar artery (SCA)',
+          'Middle cerebral artery (MCA)',
+        ],
+        correctIndex: 1,
+        explanation:
+            'Lateral medullary (Wallenberg) syndrome = PICA occlusion. Unique clue: dysphagia and hoarseness from nucleus ambiguus involvement.',
+        difficulty: ItemDifficulty.medium,
+        createdAt: now,
+      ),
+    ];
+  }
+
+  static List<DiscriminationDrill> initialDrills() {
+    return const [
+      DiscriminationDrill(
+        id: 'drill_renal_1',
+        systemId: 'Renal',
+        conceptA: 'Prerenal Azotemia',
+        conceptB: 'Acute Tubular Necrosis (ATN)',
+        promptClue: 'BUN:Cr = 12:1 • FENa = 3.1% • Muddy brown granular casts',
+        correctConcept: 'Acute Tubular Necrosis (ATN)',
+        pivotExplanation:
+            'Tubular epithelium is damaged → cannot reabsorb Na⁺ (UNa > 40, FENa > 2%) or concentrate urine. Prerenal shows BUN:Cr > 20:1 and FENa < 1%.',
+      ),
+      DiscriminationDrill(
+        id: 'drill_cardio_1',
+        systemId: 'Cardiovascular',
+        conceptA: 'Acute Pericarditis',
+        conceptB: 'STEMI',
+        promptClue: 'Diffuse concave ST elevation • PR depression • Pain better leaning forward',
+        correctConcept: 'Acute Pericarditis',
+        pivotExplanation:
+            'STEMI shows localized convex ST elevations in a single coronary territory with reciprocal ST depressions.',
+      ),
+      DiscriminationDrill(
+        id: 'drill_endo_1',
+        systemId: 'Endocrine',
+        conceptA: 'Graves Disease',
+        conceptB: 'Subacute (de Quervain) Thyroiditis',
+        promptClue: 'Tender thyroid after viral URI • Elevated ESR • LOW radioactive iodine uptake',
+        correctConcept: 'Subacute (de Quervain) Thyroiditis',
+        pivotExplanation:
+            'Both cause hyperthyroidism, but Graves has painless diffuse goiter + HIGH RAIU (TSH-receptor antibodies), whereas thyroiditis leaks preformed hormone → LOW RAIU.',
+      ),
+      DiscriminationDrill(
+        id: 'drill_neuro_1',
+        systemId: 'Neurology',
+        conceptA: 'Wallenberg (PICA)',
+        conceptB: 'Lateral Pontine (AICA)',
+        promptClue: 'Dysphagia • Hoarseness • Decreased gag reflex (nucleus ambiguus)',
+        correctConcept: 'Wallenberg (PICA)',
+        pivotExplanation:
+            'PICA hits nucleus ambiguus (CN IX/X → dysphagia/hoarseness). AICA hits facial nucleus (CN VII → ipsilateral facial paralysis) and CN VIII (hearing loss).',
+      ),
+      DiscriminationDrill(
+        id: 'drill_micro_1',
+        systemId: 'Microbiology',
+        conceptA: 'S. pneumoniae',
+        conceptB: 'Viridans Streptococci',
+        promptClue: 'Optochin-SENSITIVE • Bile-SOLUBLE • Capsule (Quellung +)',
+        correctConcept: 'S. pneumoniae',
+        pivotExplanation:
+            'Both are α-hemolytic gram-positive cocci. S. pneumoniae is optochin-sensitive and bile-soluble; Viridans strep (S. mutans, S. sanguinis) is optochin-resistant.',
+      ),
+    ];
+  }
+
+  static List<MnemonicEntry> initialMnemonics() {
+    return const [
+      MnemonicEntry(
+        id: 'mnem_renal_1',
+        systemId: 'Renal',
+        title: 'OH DANG (Loop Diuretics)',
+        content:
+            'O – Ototoxicity\nH – Hypokalemia\nD – Dehydration\nA – Allergy (sulfa)\nN – Nephritis (interstitial)\nG – Gout',
+        concept: 'Loop Diuretics',
+        tags: ['pharmacology', 'high-yield'],
+      ),
+      MnemonicEntry(
+        id: 'mnem_renal_2',
+        systemId: 'Renal',
+        title: 'MUDPILES (High Anion Gap Acidosis)',
+        content:
+            'M – Methanol\nU – Uremia\nD – DKA\nP – Propylene glycol\nI – Iron / Isoniazid\nL – Lactic acidosis\nE – Ethylene glycol\nS – Salicylates',
+        concept: 'Metabolic Acidosis',
+        tags: ['acid-base', 'high-yield'],
+      ),
+      MnemonicEntry(
+        id: 'mnem_cardio_1',
+        systemId: 'Cardiovascular',
+        title: 'Beck Triad (Cardiac Tamponade)',
+        content:
+            '1. Hypotension\n2. Distended neck veins (JVD)\n3. Muffled / distant heart sounds\n+ Pulsus paradoxus (>10 mmHg)',
+        concept: 'Cardiac Tamponade',
+        tags: ['emergency', 'high-yield'],
+      ),
+      MnemonicEntry(
+        id: 'mnem_micro_1',
+        systemId: 'Microbiology',
+        title: 'SHiN (IgA Protease Bacteria)',
+        content:
+            'S – Streptococcus pneumoniae\nH – Haemophilus influenzae type B\nN – Neisseria (gonorrhoeae & meningitidis)',
+        concept: 'Virulence Factors',
+        tags: ['bacteriology', 'high-yield'],
+      ),
+      MnemonicEntry(
+        id: 'mnem_endo_1',
+        systemId: 'Endocrine',
+        title: '5 P\'s of Pheochromocytoma',
+        content:
+            'P – Pressure (HTN)\nP – Pain (headache)\nP – Perspiration\nP – Palpitations\nP – Pallor',
+        concept: 'Pheochromocytoma',
+        tags: ['adrenal', 'high-yield'],
       ),
     ];
   }

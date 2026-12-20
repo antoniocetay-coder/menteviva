@@ -22,24 +22,28 @@ class GeneratedCardDraft {
 class AiGenerationResult {
   final List<GeneratedCardDraft> cards;
   final bool usedRemoteAi;
+  final int duplicatesFiltered;
   final String sourceNote;
 
   const AiGenerationResult({
     required this.cards,
     required this.usedRemoteAi,
+    this.duplicatesFiltered = 0,
     required this.sourceNote,
   });
 }
 
+/// Dual-mode clinical USMLE card generator:
+/// - Online: Gemini API with micro-atomic SuperMemo/USMLE prompt + defensive JSON parser
+/// - Offline: Smart extractor fallback with local redundancy filtering
 class AiCardGenerator {
-  /// Generates flashcards either via Gemini API (if apiKey is configured)
-  /// or via a smart local offline extractor (works with zero internet/API key).
   static Future<AiGenerationResult> generate({
     required String input,
     required bool isTopicMode,
     required int count,
     required bool includeCloze,
     String? geminiApiKey,
+    Set<String> existingFronts = const {},
   }) async {
     final trimmed = input.trim();
     if (trimmed.isEmpty) {
@@ -50,40 +54,116 @@ class AiCardGenerator {
       );
     }
 
+    List<GeneratedCardDraft> raw = [];
+    var usedRemote = false;
+
     if (geminiApiKey != null && geminiApiKey.trim().isNotEmpty) {
       try {
-        final remoteCards = await _generateWithGemini(
+        raw = await _generateWithGemini(
           input: trimmed,
           isTopicMode: isTopicMode,
           count: count,
           includeCloze: includeCloze,
           apiKey: geminiApiKey.trim(),
         );
-        if (remoteCards.isNotEmpty) {
-          return AiGenerationResult(
-            cards: remoteCards,
-            usedRemoteAi: true,
-            sourceNote: 'Gerado com Gemini AI (${remoteCards.length} cards).',
-          );
-        }
+        usedRemote = raw.isNotEmpty;
       } catch (_) {
-        // Gracefully fall back to offline generator if offline or key error
+        usedRemote = false;
       }
     }
 
-    final localCards = generateOffline(
-      input: trimmed,
-      isTopicMode: isTopicMode,
-      count: count,
-      includeCloze: includeCloze,
-    );
+    if (raw.isEmpty) {
+      raw = generateOffline(
+        input: trimmed,
+        isTopicMode: isTopicMode,
+        count: count,
+        includeCloze: includeCloze,
+      );
+    }
+
+    final deduped = filterDuplicates(raw, existingFronts);
+    final filteredCount = raw.length - deduped.length;
+    final dupMsg =
+        filteredCount > 0 ? ' ($filteredCount duplicata(s) removida(s))' : '';
 
     return AiGenerationResult(
-      cards: localCards,
-      usedRemoteAi: false,
-      sourceNote:
-          'Gerado no modo offline inteligente (${localCards.length} cards). Configure sua chave Gemini em Progresso para geração avançada.',
+      cards: deduped,
+      usedRemoteAi: usedRemote,
+      duplicatesFiltered: filteredCount,
+      sourceNote: usedRemote
+          ? 'Gerado com Gemini AI — padrão micro-atômico USMLE (${deduped.length} cards)$dupMsg.'
+          : 'Gerado no modo offline inteligente (${deduped.length} cards)$dupMsg. Configure sua chave Gemini em Progresso para geração avançada.',
     );
+  }
+
+  /// Removes generated cards whose normalized front closely matches existing cards.
+  static List<GeneratedCardDraft> filterDuplicates(
+    List<GeneratedCardDraft> drafts,
+    Set<String> existingFronts,
+  ) {
+    if (existingFronts.isEmpty) return drafts;
+    final seen = existingFronts.map(_normalize).toSet();
+    final unique = <GeneratedCardDraft>[];
+
+    for (final d in drafts) {
+      final norm = _normalize(d.front);
+      if (norm.isEmpty || seen.contains(norm)) continue;
+      seen.add(norm);
+      unique.add(d);
+    }
+    return unique;
+  }
+
+  static String _normalize(String s) {
+    return s
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9áéíóúâêôãõç]'), '')
+        .trim();
+  }
+
+  /// Defensive JSON array extractor ported from ARCE_USMLE `validators.py`.
+  static List<GeneratedCardDraft> parseGeneratedJson(String rawText) {
+    var cleaned = rawText
+        .replaceAll(RegExp(r'^```(?:json)?\s*', multiLine: true), '')
+        .replaceAll(RegExp(r'```\s*$', multiLine: true), '')
+        .trim();
+
+    final start = cleaned.indexOf('[');
+    final end = cleaned.lastIndexOf(']');
+    if (start == -1 || end <= start) return [];
+    cleaned = cleaned.substring(start, end + 1);
+
+    final decoded = jsonDecode(cleaned);
+    if (decoded is! List) return [];
+
+    final cards = <GeneratedCardDraft>[];
+    for (final item in decoded) {
+      if (item is! Map) continue;
+      final front = (item['front'] ?? '').toString().trim();
+      final back = (item['back'] ?? '').toString().trim();
+      if (front.isEmpty) continue;
+
+      final type = item['type']?.toString().toLowerCase() == 'cloze'
+          ? CardType.cloze
+          : CardType.basic;
+      final rawTags = item['tags'];
+      final tags = rawTags is List
+          ? rawTags
+              .map((t) => t.toString().trim().toLowerCase())
+              .where((t) => t.isNotEmpty)
+              .toList()
+          : <String>['usmle', 'ia'];
+
+      cards.add(
+        GeneratedCardDraft(
+          type: type,
+          front: front,
+          back: back,
+          tags: tags.isEmpty ? ['usmle', 'ia'] : tags,
+        ),
+      );
+    }
+    return cards;
   }
 
   static List<GeneratedCardDraft> generateOffline({
@@ -106,43 +186,42 @@ class AiCardGenerator {
 
       final templates = [
         GeneratedCardDraft(
-          front: 'Qual é o conceito central de "$topic"?',
-          back: 'Explique com suas próprias palavras a definição principal e por que "$topic" importa na prática.',
-          tags: [if (tag.isNotEmpty) tag, 'conceito'],
+          front: 'Classic vignette / presentation of $topic?',
+          back: 'Key triad, age group, and pathognomonic finding of $topic.',
+          tags: [if (tag.isNotEmpty) tag, 'high-yield'],
         ),
         GeneratedCardDraft(
-          front: 'Quais são os 3 pilares ou etapas fundamentais de "$topic"?',
-          back: 'Liste e resuma os três elementos mais importantes para dominar $topic.',
-          tags: [if (tag.isNotEmpty) tag, 'estrutura'],
+          front: 'Primary pathophysiology / mechanism of $topic?',
+          back: 'Core cellular or anatomical defect driving $topic.',
+          tags: [if (tag.isNotEmpty) tag, 'mechanism'],
         ),
         GeneratedCardDraft(
-          front: 'Dê um exemplo prático do dia a dia aplicando "$topic".',
-          back: 'Descreva uma situação real onde você usaria ou observaria $topic acontecendo.',
-          tags: [if (tag.isNotEmpty) tag, 'prática'],
+          front: 'Gold-standard diagnostic test for $topic?',
+          back: 'First-line initial test vs most accurate confirmatory test.',
+          tags: [if (tag.isNotEmpty) tag, 'diagnosis'],
         ),
         GeneratedCardDraft(
-          front: 'Qual é o erro mais comum de quem começa a estudar "$topic"?',
-          back: 'Identifique a armadilha típica e como evitá-la ao aplicar $topic.',
-          tags: [if (tag.isNotEmpty) tag, 'erros-comuns'],
+          front: 'First-line management / drug of choice for $topic?',
+          back: 'Treatment + mechanism of action + top adverse effect.',
+          tags: [if (tag.isNotEmpty) tag, 'treatment'],
         ),
         if (includeCloze)
           GeneratedCardDraft(
             type: CardType.cloze,
-            front: 'A melhor forma de fixar {{c1::$topic}} é combinando prática ativa com revisão espaçada.',
-            back: 'Complete o conceito-chave com o tema estudado.',
-            tags: [if (tag.isNotEmpty) tag, 'lacuna'],
+            front: 'Classic board trap differentiating {{c1::$topic}} from its look-alike is its unique lab/histology clue.',
+            back: 'Add the exact discriminating feature (e.g., antibody, cast, enzyme).',
+            tags: [if (tag.isNotEmpty) tag, 'cloze'],
           ),
         GeneratedCardDraft(
-          front: 'Como "$topic" se conecta com outro conceito que você já domina?',
-          back: 'Crie uma analogia simples ligando $topic a algo familiar.',
-          tags: [if (tag.isNotEmpty) tag, 'analogia'],
+          front: 'Most common lethal complication of $topic?',
+          back: 'Timing and acute clinical sign that requires immediate intervention.',
+          tags: [if (tag.isNotEmpty) tag, 'complication'],
         ),
       ];
 
       return templates.take(count).toList();
     }
 
-    // Parse pasted text / summary lines into real flashcards
     final lines = input
         .split(RegExp(r'\r?\n|(?<=[.!?])\s+'))
         .map((l) => l.replaceFirst(RegExp(r'^[-*•\d.)]+\s*'), '').trim())
@@ -152,52 +231,20 @@ class AiCardGenerator {
     for (final line in lines) {
       if (drafts.length >= count) break;
 
-      // Pattern 1: "Termo: Definição" or "Termo - Definição"
       final colonMatch = RegExp(r'^([^:–—\-]{2,45})\s*[:–—\-]\s*(.{8,})$').firstMatch(line);
       if (colonMatch != null) {
         final term = colonMatch.group(1)!.trim();
         final def = colonMatch.group(2)!.trim();
         drafts.add(
           GeneratedCardDraft(
-            front: 'O que é $term?',
+            front: 'High-yield: What is $term?',
             back: def,
-            tags: const ['ia-offline'],
+            tags: const ['usmle', 'ia-offline'],
           ),
         );
         continue;
       }
 
-      // Pattern 2: "X é Y" / "X são Y"
-      final isMatch = RegExp(r'^([A-ZÁÉÍÓÚÂÊÔÃÕÇ][^,.]{2,40})\s+(é|são|significa|consiste em)\s+(.{8,})$')
-          .firstMatch(line);
-      if (isMatch != null) {
-        final subject = isMatch.group(1)!.trim();
-        final verb = isMatch.group(2)!.trim();
-        final rest = isMatch.group(3)!.trim();
-
-        if (includeCloze && drafts.length % 2 == 1) {
-          final cleanRest = rest.replaceAll(RegExp(r'[.]+$'), '');
-          drafts.add(
-            GeneratedCardDraft(
-              type: CardType.cloze,
-              front: '$subject $verb {{c1::$cleanRest}}.',
-              back: 'Extraído automaticamente do seu resumo.',
-              tags: const ['ia-offline', 'lacuna'],
-            ),
-          );
-        } else {
-          drafts.add(
-            GeneratedCardDraft(
-              front: 'O que $subject $verb?',
-              back: rest,
-              tags: const ['ia-offline'],
-            ),
-          );
-        }
-        continue;
-      }
-
-      // Pattern 3: Cloze over longest meaningful word in sentence
       final words = line.split(RegExp(r'\s+'));
       final candidates = words
           .map((w) => w.replaceAll(RegExp(r'[^a-zA-Z0-9áéíóúâêôãõçÁÉÍÓÚÂÊÔÃÕÇ\-]'), ''))
@@ -207,21 +254,20 @@ class AiCardGenerator {
 
       if (includeCloze && candidates.isNotEmpty) {
         final target = candidates.first;
-        final clozeFront = line.replaceFirst(target, '{{c1::$target}}');
         drafts.add(
           GeneratedCardDraft(
             type: CardType.cloze,
-            front: clozeFront,
-            back: 'Palavra-chave: $target',
-            tags: const ['ia-offline', 'lacuna'],
+            front: line.replaceFirst(target, '{{c1::$target}}'),
+            back: 'Key term: $target',
+            tags: const ['usmle', 'cloze'],
           ),
         );
       } else {
         drafts.add(
           GeneratedCardDraft(
-            front: 'Resuma a ideia principal desta afirmação:',
+            front: 'Recall the key USMLE fact:',
             back: line,
-            tags: const ['ia-offline'],
+            tags: const ['usmle', 'ia-offline'],
           ),
         );
       }
@@ -238,12 +284,23 @@ class AiCardGenerator {
     required String apiKey,
   }) async {
     final clozeRule = includeCloze
-        ? 'Misture cards "basic" e "cloze" (no formato {{c1::resposta}}).'
-        : 'Use apenas cards do tipo "basic".';
+        ? 'Mix "basic" and "cloze" cards using {{c1::answer}} format.'
+        : 'Use only "basic" cards.';
+
+    // SuperMemo minimum information principle + USMLE 3-second rule
+    final systemRules = '''
+You are an expert USMLE Step 1 / Step 2 CK tutor.
+Follow SuperMemo Minimum Information Principle (3-second recall rule):
+- One atomic fact per card.
+- Front: concise (ideally <= 18 words), clinically sharp.
+- Back: direct answer (1-10 words) + 1-line high-yield pearl.
+- $clozeRule
+- Return ONLY a valid JSON array: [{"type":"basic"|"cloze","front":"...","back":"...","tags":["tag1"]}].
+''';
 
     final prompt = isTopicMode
-        ? 'Crie exatamente $count flashcards em português para aprender o tema "$input" com repetição espaçada. $clozeRule Responda SOMENTE um array JSON válido no formato [{"type":"basic"|"cloze","front":"...","back":"...","tags":["tag1"]}].'
-        : 'A partir do texto abaixo, extraia exatamente $count flashcards claros, diretos e memorizáveis em português. $clozeRule Responda SOMENTE um array JSON válido no formato [{"type":"basic"|"cloze","front":"...","back":"...","tags":["tag1"]}].\n\nTexto:\n$input';
+        ? '$systemRules\nCreate exactly $count high-yield USMLE flashcards for the topic: "$input".'
+        : '$systemRules\nExtract exactly $count high-yield USMLE flashcards from this text:\n$input';
 
     final uri = Uri.parse(
       'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=$apiKey',
@@ -261,9 +318,7 @@ class AiCardGenerator {
                 ]
               }
             ],
-            'generationConfig': {
-              'temperature': 0.4,
-            },
+            'generationConfig': {'temperature': 0.3},
           }),
         )
         .timeout(const Duration(seconds: 25));
@@ -276,30 +331,6 @@ class AiCardGenerator {
     final candidates = data['candidates'] as List<dynamic>? ?? [];
     if (candidates.isEmpty) return [];
     final text = candidates.first['content']['parts'][0]['text'] as String;
-
-    // Strip optional markdown code fences
-    final cleaned = text
-        .replaceAll(RegExp(r'^```json\s*', multiLine: true), '')
-        .replaceAll(RegExp(r'^```\s*', multiLine: true), '')
-        .replaceAll(RegExp(r'```$'), '')
-        .trim();
-
-    final parsed = jsonDecode(cleaned) as List<dynamic>;
-    return parsed.map((item) {
-      final map = item as Map<String, dynamic>;
-      final type = (map['type'] as String?) == 'cloze'
-          ? CardType.cloze
-          : CardType.basic;
-      final tags = (map['tags'] as List<dynamic>? ?? [])
-          .map((t) => t.toString().trim())
-          .where((t) => t.isNotEmpty)
-          .toList();
-      return GeneratedCardDraft(
-        type: type,
-        front: (map['front'] as String? ?? '').trim(),
-        back: (map['back'] as String? ?? '').trim(),
-        tags: tags.isEmpty ? ['ia'] : tags,
-      );
-    }).where((c) => c.front.isNotEmpty).toList();
+    return parseGeneratedJson(text);
   }
 }

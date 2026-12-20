@@ -1,5 +1,7 @@
 import 'dart:math' as math;
 
+import '../models/flashcard.dart';
+
 /// Mirrors `core/algorithms/fsrs.py` CardState from ARCE_USMLE.
 enum FsrsState {
   newCard(0, 'Novo'),
@@ -81,6 +83,7 @@ class FsrsPreview {
 }
 
 /// Faithful Dart port of ARCE_USMLE `core/algorithms/fsrs.py` (FSRS v4.5/v5).
+/// Updated for v3: strictly UTC timestamps + deterministic FNV-1a seed hash.
 class FsrsScheduler {
   static const List<double> weights = [
     0.40255, 1.18385, 3.173, 15.69105, // w0..w3 initial stability
@@ -94,9 +97,19 @@ class FsrsScheduler {
   static const double factor = 19.0 / 81.0;
   static const double decay = -0.5;
 
+  /// Deterministic FNV-1a 32-bit hash so fuzzing stays stable across app runs & platforms.
+  static int stableSeed(String cardId, int repetitions, int gradeValue) {
+    var hash = 0x811c9dc5;
+    for (final unit in cardId.codeUnits) {
+      hash ^= unit;
+      hash = (hash * 0x01000193) & 0x7fffffff;
+    }
+    return (hash + repetitions * 31 + gradeValue * 7) & 0x7fffffff;
+  }
+
   static double calculateRetrievability(double elapsedDays, double stability) {
-    if (stability <= 0) return 0.0;
-    if (elapsedDays <= 0) return 1.0;
+    if (stability <= 0 || stability.isNaN) return 0.0;
+    if (elapsedDays <= 0 || elapsedDays.isNaN) return 1.0;
     return math.pow(1.0 + factor * (elapsedDays / stability), decay).toDouble();
   }
 
@@ -105,7 +118,7 @@ class FsrsScheduler {
     double desiredRetention = 0.90,
   }) {
     final r = desiredRetention.clamp(0.70, 0.98);
-    if (stability <= 0) return 1.0;
+    if (stability <= 0 || stability.isNaN) return 1.0;
     final interval = (1.0 / factor) * stability * (math.pow(r, 1.0 / decay) - 1.0);
     return math.max(0.007, interval);
   }
@@ -129,7 +142,7 @@ class FsrsScheduler {
       return '${math.max(1, days.round())}d';
     }
     if (days < 365.0) {
-      final months = (days / 30.0);
+      final months = days / 30.0;
       final rounded = (months * 10).round() / 10;
       if (rounded == rounded.roundToDouble()) return '${rounded.toInt()}m';
       return '${rounded.toStringAsFixed(1)}m';
@@ -162,16 +175,17 @@ class FsrsScheduler {
     double r,
     int grade,
   ) {
+    final safeS = math.max(0.1, currentS);
     final hardPenalty = grade == 2 ? weights[15] : 1.0;
     final easyBonus = grade == 4 ? weights[16] : 1.0;
     final multiplier = 1.0 +
         math.exp(weights[8]) *
             (11.0 - currentD) *
-            math.pow(currentS, -weights[9]) *
+            math.pow(safeS, -weights[9]) *
             (math.exp(weights[10] * (1.0 - r)) - 1.0) *
             hardPenalty *
             easyBonus;
-    return math.max(0.1, currentS * multiplier);
+    return math.max(0.1, safeS * multiplier);
   }
 
   static double _nextForgetStability(
@@ -179,11 +193,13 @@ class FsrsScheduler {
     double currentS,
     double r,
   ) {
+    final safeS = math.max(0.1, currentS);
+    final safeD = currentD.clamp(1.0, 10.0);
     final stab = weights[11] *
-        math.pow(currentD, -weights[12]) *
-        (math.pow(currentS + 1.0, weights[13]) - 1.0) *
+        math.pow(safeD, -weights[12]) *
+        (math.pow(safeS + 1.0, weights[13]) - 1.0) *
         math.exp(weights[14] * (1.0 - r));
-    return math.max(0.1, math.min(currentS, stab));
+    return math.max(0.1, math.min(safeS, stab));
   }
 
   static FsrsPreview preview({
@@ -197,23 +213,28 @@ class FsrsScheduler {
     double desiredRetention = 0.90,
     DateTime? now,
   }) {
-    final timestamp = now ?? DateTime.now();
+    final nowUtc = (now ?? DateTime.now()).toUtc();
+    final safeStability = stability <= 0 || stability.isNaN ? 1.0 : stability;
+    final safeDifficulty = difficulty.isNaN ? 5.0 : difficulty.clamp(1.0, 10.0);
+
     final elapsedDays = lastReviewedAt != null
-        ? math.max(0.0, timestamp.difference(lastReviewedAt).inSeconds / 86400.0)
+        ? math.max(
+            0.0,
+            nowUtc.difference(lastReviewedAt.toUtc()).inSeconds / 86400.0,
+          )
         : 0.0;
-    final retrievability = calculateRetrievability(elapsedDays, stability);
+    final retrievability = calculateRetrievability(elapsedDays, safeStability);
 
     final telemetry = FsrsTelemetry(
       retrievability: retrievability,
-      stability: stability,
-      difficulty: difficulty,
+      stability: safeStability,
+      difficulty: safeDifficulty,
       state: state,
       repetitions: repetitions,
       lapses: lapses,
       elapsedDays: elapsedDays,
     );
 
-    final baseSeed = cardId.hashCode.abs() + repetitions;
     final ratings = <FsrsGrade, FsrsRatingPreview>{};
 
     for (final grade in FsrsGrade.values) {
@@ -247,15 +268,15 @@ class FsrsScheduler {
             break;
         }
       } else {
-        newD = _nextDifficulty(difficulty, grade.value);
+        newD = _nextDifficulty(safeDifficulty, grade.value);
         switch (grade) {
           case FsrsGrade.again:
-            newS = _nextForgetStability(difficulty, stability, retrievability);
+            newS = _nextForgetStability(safeDifficulty, safeStability, retrievability);
             newState = FsrsState.relearning;
             rawInterval = 0.007;
             break;
           case FsrsGrade.hard:
-            newS = _nextRecallStability(difficulty, stability, retrievability, 2);
+            newS = _nextRecallStability(safeDifficulty, safeStability, retrievability, 2);
             newState = FsrsState.review;
             rawInterval = math.max(
               1.0,
@@ -263,12 +284,12 @@ class FsrsScheduler {
             );
             break;
           case FsrsGrade.good:
-            newS = _nextRecallStability(difficulty, stability, retrievability, 3);
+            newS = _nextRecallStability(safeDifficulty, safeStability, retrievability, 3);
             newState = FsrsState.review;
             rawInterval = calculateInterval(newS, desiredRetention: desiredRetention);
             break;
           case FsrsGrade.easy:
-            newS = _nextRecallStability(difficulty, stability, retrievability, 4);
+            newS = _nextRecallStability(safeDifficulty, safeStability, retrievability, 4);
             newState = FsrsState.review;
             rawInterval = calculateInterval(newS, desiredRetention: desiredRetention);
             break;
@@ -276,9 +297,9 @@ class FsrsScheduler {
       }
 
       final fuzzed = rawInterval >= 2.5
-          ? applyFuzz(rawInterval, seed: baseSeed + grade.value * 7)
+          ? applyFuzz(rawInterval, seed: stableSeed(cardId, repetitions, grade.value))
           : rawInterval;
-      final dueDate = timestamp.add(
+      final dueDate = nowUtc.add(
         Duration(seconds: (fuzzed * 86400).round()),
       );
 
@@ -294,6 +315,29 @@ class FsrsScheduler {
     }
 
     return FsrsPreview(telemetry: telemetry, ratings: ratings);
+  }
+
+  /// Projects daily review workload over the next [days] days based on current due dates.
+  static List<int> predictWorkload(
+    List<Flashcard> cards, {
+    int days = 30,
+    DateTime? now,
+  }) {
+    final start = (now ?? DateTime.now()).toUtc();
+    final today = DateTime.utc(start.year, start.month, start.day);
+    final counts = List<int>.filled(days, 0);
+
+    for (final c in cards) {
+      final dueUtc = c.dueDate.toUtc();
+      final dueDay = DateTime.utc(dueUtc.year, dueUtc.month, dueUtc.day);
+      final diff = dueDay.difference(today).inDays;
+      if (diff <= 0) {
+        counts[0] += 1;
+      } else if (diff < days) {
+        counts[diff] += 1;
+      }
+    }
+    return counts;
   }
 
   static double _round2(double v) => (v * 100).round() / 100;

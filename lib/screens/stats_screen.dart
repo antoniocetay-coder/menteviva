@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../providers/app_provider.dart';
+import '../services/bkt_engine.dart';
 import '../theme/app_theme.dart';
 
 class StatsScreen extends StatefulWidget {
@@ -66,13 +67,19 @@ class _StatsScreenState extends State<StatsScreen> {
       final count = await context.read<AppProvider>().importBackupJson(raw);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Backup importado ($count cards).')),
+          SnackBar(content: Text('Backup validado e importado ($count cards).')),
+        );
+      }
+    } on FormatException catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.message)),
         );
       }
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Arquivo JSON inválido.')),
+          const SnackBar(content: Text('Arquivo JSON inválido ou incompatível.')),
         );
       }
     }
@@ -83,17 +90,88 @@ class _StatsScreenState extends State<StatsScreen> {
     final provider = context.watch<AppProvider>();
     final theme = Theme.of(context);
     final stats = provider.globalStats();
-    final activity = provider.last7DaysActivity;
-    final maxCount = activity.fold<int>(1, (m, e) => e.value > m ? e.value : m);
     final accuracyPct = (provider.overallAccuracy * 100).round();
-
-    const dayLetters = ['S', 'T', 'Q', 'Q', 'S', 'S', 'D'];
+    final passPct = (provider.step1PassProbability * 100).round();
+    final step2Score = provider.step2CkProjectedScore;
+    final forecast = provider.workloadForecast30d;
+    final maxForecast = forecast.fold<int>(1, (m, e) => e > m ? e : m);
+    final heatmap = provider.heatmap84Days;
+    final weakSystems = provider.weakSystems;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Progresso')),
+      appBar: AppBar(title: const Text('Prontidão & Progresso')),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 40),
         children: [
+          // USMLE Readiness Banner
+          Container(
+            padding: const EdgeInsets.all(18),
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(
+                colors: [Color(0xFF0F172A), Color(0xFF312E81)],
+              ),
+              borderRadius: BorderRadius.circular(22),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'STEP 1 PASS PROB.',
+                        style: TextStyle(
+                          color: Colors.white70,
+                          fontSize: 10,
+                          letterSpacing: 1.1,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        '$passPct%',
+                        style: const TextStyle(
+                          color: Color(0xFF34D399),
+                          fontSize: 28,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Container(width: 1, height: 42, color: Colors.white24),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'STEP 2 CK PROJ.',
+                        style: TextStyle(
+                          color: Colors.white70,
+                          fontSize: 10,
+                          letterSpacing: 1.1,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        '$step2Score',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 28,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+
+          const SizedBox(height: 12),
+
           // Top stat grid
           Row(
             children: [
@@ -108,19 +186,6 @@ class _StatsScreenState extends State<StatsScreen> {
               const SizedBox(width: 10),
               Expanded(
                 child: _MetricCard(
-                  icon: '✅',
-                  value: '${provider.reviewedToday}',
-                  label: 'Revisões hoje',
-                  color: AppTheme.primary,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              Expanded(
-                child: _MetricCard(
                   icon: '🎯',
                   value: '$accuracyPct%',
                   label: 'Taxa de acerto',
@@ -132,108 +197,165 @@ class _StatsScreenState extends State<StatsScreen> {
                 child: _MetricCard(
                   icon: '🏆',
                   value: '${stats.mastered}/${stats.total}',
-                  label: 'Cards dominados',
+                  label: 'Dominados',
                   color: AppTheme.accentSky,
                 ),
               ),
             ],
           ),
 
-          const SizedBox(height: 18),
+          const SizedBox(height: 14),
 
-          // 7-day bar chart
+          // 30-day Workload Forecast (FSRS)
           Card(
             child: Padding(
-              padding: const EdgeInsets.all(18),
+              padding: const EdgeInsets.all(16),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Últimos 7 dias',
-                    style: theme.textTheme.titleMedium?.copyWith(
+                    'Carga futura prevista (30 dias FSRS)',
+                    style: theme.textTheme.titleSmall?.copyWith(
                       fontWeight: FontWeight.w700,
                     ),
                   ),
-                  const SizedBox(height: 18),
+                  const SizedBox(height: 12),
                   SizedBox(
-                    height: 130,
+                    height: 68,
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.end,
-                      children: activity.map((entry) {
-                        final ratio = entry.value / maxCount;
-                        final weekdayIdx = entry.key.weekday - 1;
+                      children: forecast.map((count) {
+                        final ratio = count / maxForecast;
                         return Expanded(
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.end,
-                            children: [
-                              Text(
-                                '${entry.value}',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w600,
-                                  color: theme.colorScheme.onSurfaceVariant,
-                                ),
-                              ),
-                              const SizedBox(height: 4),
-                              Container(
-                                width: 22,
-                                height: (ratio * 84).clamp(6.0, 84.0),
-                                decoration: BoxDecoration(
-                                  gradient: entry.value > 0
-                                      ? const LinearGradient(
-                                          begin: Alignment.bottomCenter,
-                                          end: Alignment.topCenter,
-                                          colors: [
-                                            AppTheme.primary,
-                                            AppTheme.accentSky,
-                                          ],
-                                        )
-                                      : null,
-                                  color: entry.value == 0
-                                      ? theme.colorScheme.surfaceContainerHighest
-                                      : null,
-                                  borderRadius: BorderRadius.circular(8),
-                                ),
-                              ),
-                              const SizedBox(height: 6),
-                              Text(
-                                dayLetters[weekdayIdx],
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            ],
+                          child: Container(
+                            margin: const EdgeInsets.symmetric(horizontal: 1),
+                            height: (ratio * 60).clamp(4.0, 60.0),
+                            decoration: BoxDecoration(
+                              color: count > 0
+                                  ? AppTheme.primary.withValues(alpha: 0.78)
+                                  : theme.colorScheme.surfaceContainerHighest,
+                              borderRadius: BorderRadius.circular(3),
+                            ),
                           ),
                         );
                       }).toList(),
                     ),
+                  ),
+                  const SizedBox(height: 4),
+                  const Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text('Hoje', style: TextStyle(fontSize: 10)),
+                      Text('+15d', style: TextStyle(fontSize: 10)),
+                      Text('+30d', style: TextStyle(fontSize: 10)),
+                    ],
                   ),
                 ],
               ),
             ),
           ),
 
-          const SizedBox(height: 14),
+          const SizedBox(height: 12),
 
-          // Card distribution
+          // 12-week study heatmap
           Card(
             child: Padding(
-              padding: const EdgeInsets.all(18),
+              padding: const EdgeInsets.all(16),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Distribuição dos cards',
-                    style: theme.textTheme.titleMedium?.copyWith(
+                    'Consistência (últimas 12 semanas)',
+                    style: theme.textTheme.titleSmall?.copyWith(
                       fontWeight: FontWeight.w700,
                     ),
                   ),
-                  const SizedBox(height: 14),
-                  _DistRow('Novos', stats.newCards, stats.total, AppTheme.accentSky),
-                  _DistRow('Aprendendo', stats.learning, stats.total, AppTheme.accentAmber),
-                  _DistRow('Em revisão', stats.review, stats.total, AppTheme.primary),
-                  _DistRow('Dominados', stats.mastered, stats.total, AppTheme.secondary),
+                  const SizedBox(height: 10),
+                  GridView.builder(
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: 14,
+                      crossAxisSpacing: 4,
+                      mainAxisSpacing: 4,
+                    ),
+                    itemCount: heatmap.length,
+                    itemBuilder: (_, i) {
+                      final val = heatmap[i];
+                      final color = val == 0
+                          ? theme.colorScheme.surfaceContainerHighest
+                          : (val < 5
+                              ? AppTheme.secondary.withValues(alpha: 0.35)
+                              : (val < 15
+                                  ? AppTheme.secondary.withValues(alpha: 0.7)
+                                  : AppTheme.secondary));
+                      return Container(
+                        decoration: BoxDecoration(
+                          color: color,
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                      );
+                    },
+                  ),
+                ],
+              ),
+            ),
+          ),
+
+          const SizedBox(height: 12),
+
+          // Weak systems by BKT
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Domínio BKT por sistema (prioridade)',
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  ...weakSystems.take(6).map((deck) {
+                    final p = provider.masteryForSystem(deck.id);
+                    final level = BktEngine.classifyMastery(p);
+                    final color = Color(deck.colorValue);
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: Column(
+                        children: [
+                          Row(
+                            children: [
+                              Text('${deck.emoji} ${deck.name}',
+                                  style: const TextStyle(
+                                      fontSize: 13, fontWeight: FontWeight.w600)),
+                              const Spacer(),
+                              Text(
+                                '${(p * 100).round()}% • ${level.label}',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: color,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(6),
+                            child: LinearProgressIndicator(
+                              value: p,
+                              minHeight: 6,
+                              backgroundColor: color.withValues(alpha: 0.12),
+                              valueColor: AlwaysStoppedAnimation(color),
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  }),
                 ],
               ),
             ),
@@ -255,10 +377,8 @@ class _StatsScreenState extends State<StatsScreen> {
                 children: [
                   Row(
                     children: [
-                      const Text(
-                        'Meta diária',
-                        style: TextStyle(fontWeight: FontWeight.w600),
-                      ),
+                      const Text('Meta diária',
+                          style: TextStyle(fontWeight: FontWeight.w600)),
                       const Spacer(),
                       Text(
                         '${provider.dailyGoal} revisões/dia',
@@ -280,10 +400,8 @@ class _StatsScreenState extends State<StatsScreen> {
                   const SizedBox(height: 8),
                   Row(
                     children: [
-                      const Text(
-                        'Retenção desejada (FSRS)',
-                        style: TextStyle(fontWeight: FontWeight.w600),
-                      ),
+                      const Text('Retenção desejada (FSRS)',
+                          style: TextStyle(fontWeight: FontWeight.w600)),
                       const Spacer(),
                       Text(
                         '${(provider.desiredRetention * 100).round()}%',
@@ -315,13 +433,11 @@ class _StatsScreenState extends State<StatsScreen> {
                     onSelectionChanged: (s) => provider.setThemeMode(s.first),
                   ),
                   const Divider(height: 28),
-                  const Text(
-                    'Chave Gemini AI (opcional)',
-                    style: TextStyle(fontWeight: FontWeight.w600),
-                  ),
+                  const Text('Chave Gemini AI (armazenamento seguro)',
+                      style: TextStyle(fontWeight: FontWeight.w600)),
                   const SizedBox(height: 4),
                   Text(
-                    'Salva apenas no seu aparelho. Sem ela, o gerador usa o modo offline inteligente.',
+                    'Protegida via Keystore/Encrypted Storage local. Sem ela, usa modo offline.',
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: theme.colorScheme.onSurfaceVariant,
                     ),
@@ -345,7 +461,9 @@ class _StatsScreenState extends State<StatsScreen> {
                           await provider.setGeminiApiKey(_keyCtrl.text);
                           if (context.mounted) {
                             ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(content: Text('Chave salva localmente!')),
+                              const SnackBar(
+                                content: Text('Chave salva com criptografia local!'),
+                              ),
                             );
                           }
                         },
@@ -354,10 +472,8 @@ class _StatsScreenState extends State<StatsScreen> {
                     ],
                   ),
                   const Divider(height: 28),
-                  const Text(
-                    'Backup offline',
-                    style: TextStyle(fontWeight: FontWeight.w600),
-                  ),
+                  const Text('Backup offline (validado)',
+                      style: TextStyle(fontWeight: FontWeight.w600)),
                   const SizedBox(height: 10),
                   Row(
                     children: [
@@ -405,16 +521,16 @@ class _MetricCard extends StatelessWidget {
   Widget build(BuildContext context) {
     return Card(
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.all(14),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(icon, style: const TextStyle(fontSize: 20)),
-            const SizedBox(height: 8),
+            Text(icon, style: const TextStyle(fontSize: 18)),
+            const SizedBox(height: 6),
             Text(
               value,
               style: TextStyle(
-                fontSize: 24,
+                fontSize: 20,
                 fontWeight: FontWeight.w800,
                 color: color,
               ),
@@ -422,50 +538,12 @@ class _MetricCard extends StatelessWidget {
             Text(
               label,
               style: TextStyle(
-                fontSize: 12,
+                fontSize: 11,
                 color: Theme.of(context).colorScheme.onSurfaceVariant,
               ),
             ),
           ],
         ),
-      ),
-    );
-  }
-}
-
-class _DistRow extends StatelessWidget {
-  final String label;
-  final int count;
-  final int total;
-  final Color color;
-
-  const _DistRow(this.label, this.count, this.total, this.color);
-
-  @override
-  Widget build(BuildContext context) {
-    final ratio = total == 0 ? 0.0 : count / total;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: Column(
-        children: [
-          Row(
-            children: [
-              Text(label, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-              const Spacer(),
-              Text('$count', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: color)),
-            ],
-          ),
-          const SizedBox(height: 4),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(6),
-            child: LinearProgressIndicator(
-              value: ratio,
-              minHeight: 7,
-              backgroundColor: color.withValues(alpha: 0.12),
-              valueColor: AlwaysStoppedAnimation(color),
-            ),
-          ),
-        ],
       ),
     );
   }

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'ai_generator_screen.dart';
 import 'card_editor_screen.dart';
 import 'decks_screen.dart';
+import 'practice_screen.dart';
 import 'stats_screen.dart';
 
 class HomeShell extends StatefulWidget {
@@ -16,6 +17,7 @@ class _HomeShellState extends State<HomeShell> {
 
   static const _pages = [
     DecksScreen(),
+    PracticeScreen(),
     AiGeneratorScreen(),
     StatsScreen(),
   ];
@@ -47,7 +49,12 @@ class _HomeShellState extends State<HomeShell> {
           NavigationDestination(
             icon: Icon(Icons.style_outlined),
             selectedIcon: Icon(Icons.style_rounded),
-            label: 'Baralhos',
+            label: 'Sistemas',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.quiz_outlined),
+            selectedIcon: Icon(Icons.quiz_rounded),
+            label: 'Prática',
           ),
           NavigationDestination(
             icon: Icon(Icons.auto_awesome_outlined),

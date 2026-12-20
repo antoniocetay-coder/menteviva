@@ -100,6 +100,7 @@ class _AiGeneratorScreenState extends State<AiGeneratorScreen> {
       count: _count,
       includeCloze: _includeCloze,
       geminiApiKey: provider.geminiApiKey,
+      existingFronts: provider.existingCardFronts,
     );
 
     if (!mounted) return;
